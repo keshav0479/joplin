@@ -4,6 +4,8 @@ import { _, _n } from '../../locale';
 import type { NoteLockMigrationStatus } from '../../reducer';
 import Note from '../../models/Note';
 import Revision from '../../models/Revision';
+import BaseModel from '../../BaseModel';
+import { ExportModuleOutputFormat } from '../interop/types';
 import time from '../../time';
 import shim, { MessageBoxType } from '../../shim';
 import Setting from '../../models/Setting';
@@ -15,6 +17,9 @@ import NoteLockSession from './NoteLockSession';
 import NoteLockService from './NoteLockService';
 
 const logger = Logger.create('NoteLockKeyMigration');
+
+// JEX or RAW backups running now. Counted, since two can run at once and the first to finish must not clear the flag.
+let backupExportsRunning = 0;
 
 export interface NoteLockKeyMigrationResult {
 	migrated: number;
@@ -31,6 +36,8 @@ export interface NoteLockKeyMigrationResult {
 // touches the rest. A re-encryption uses the same key on both sides and only rewrites what an older encryption method left.
 const runMigration = async (localKey: DecryptedNoteLockKey, targetKey: DecryptedNoteLockKey, reencrypt: boolean, onStarted: ()=> void) => {
 	if (NoteLockSession.instance().isMigrating()) throw new Error(_('This cannot be done while a migration is in progress.'));
+	// Checked again in the same tick as the start, since a backup can start while the passwords are checked.
+	if (backupExportsRunning) throw new Error(_('Please wait until the current export has finished.'));
 	const encryptionService = EncryptionService.instance();
 	const isDone = (header: Record<string, string | number>) => {
 		return header.masterKeyId === targetKey.id && (!reencrypt || header.encryptionMethod === encryptionService.defaultEncryptionMethod());
@@ -70,7 +77,10 @@ const runMigration = async (localKey: DecryptedNoteLockKey, targetKey: Decrypted
 				const revision = await Revision.load(revisionId);
 				// Removed by the revision service since the list was read.
 				if (!revision) continue;
-				if (revision.encryption_applied) throw new Error('The revision is still encrypted by sync');
+				if (revision.encryption_applied) {
+					result.awaitingDecryption++;
+					continue;
+				}
 				const body = Revision.applyTextPatch('', revision.body_diff);
 				const header = await encryptionService.decodeHeaderString(body, true);
 				if (isDone(header) || header.masterKeyId !== localKey.id) continue;
@@ -129,6 +139,17 @@ export const confirmAndSkipNoteLockKeyMigration = async (dispatch: Dispatch) => 
 	return true;
 };
 
+// A JEX or RAW backup writes the note lock keys its locked notes need, so a migration must not start while one runs.
+export const withBackupExportRunning = async <T>(format: string, run: ()=> Promise<T>) => {
+	if (!isNoteLockEnabled() || (format !== ExportModuleOutputFormat.Jex && format !== ExportModuleOutputFormat.Raw)) return run();
+	if (backupExportsRunning++ === 0) BaseModel.dispatch({ type: 'NOTE_LOCK_BACKUP_EXPORT_RUNNING_SET', value: true });
+	try {
+		return await run();
+	} finally {
+		if (--backupExportsRunning === 0) BaseModel.dispatch({ type: 'NOTE_LOCK_BACKUP_EXPORT_RUNNING_SET', value: false });
+	}
+};
+
 // Kept until a re-encryption ends without issues or is skipped, so sync stays blocked across restarts meanwhile.
 const reencryptPendingSettingKey = 'noteLock.reencryptPending';
 
@@ -149,9 +170,11 @@ export const checkNoteLockReencryptFinished = () => {
 
 // Runs in the background once the passwords are accepted, so the app stays usable, and reports its progress for the
 // banners. A run with failures keeps the migration open for a retry or a skip.
-const startInBackground = async (run: (onStarted: ()=> void)=> Promise<NoteLockKeyMigrationResult>, dispatch: Dispatch, onStarted: ()=> void, bulkChangeRunning: boolean, reencrypt: boolean) => {
+const startInBackground = async (run: (onStarted: ()=> void)=> Promise<NoteLockKeyMigrationResult>, dispatch: Dispatch, onStarted: ()=> void, bulkChangeRunning: boolean, backupExportRunning: boolean, reencrypt: boolean) => {
 	// A note locked by the bulk change after the migration passed it would stay under the old key or method.
 	if (bulkChangeRunning) throw new Error(_('Please wait until the current note lock change has finished.'));
+	// The backup would hold notes under the new key without the key file for it.
+	if (backupExportRunning) throw new Error(_('Please wait until the current export has finished.'));
 	let started = false;
 	let result: NoteLockKeyMigrationResult;
 	try {
@@ -178,12 +201,12 @@ const startInBackground = async (run: (onStarted: ()=> void)=> Promise<NoteLockK
 	dispatch({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: result.failed, skipped: result.skipped, awaitingDecryption: result.awaitingDecryption, failedRevisions: result.failedRevisions, reencrypt } });
 };
 
-export const startNoteLockKeyMigration = (localPassword: string, targetPassword: string, dispatch: Dispatch, onStarted: ()=> void, bulkChangeRunning: boolean) => {
-	return startInBackground(started => migrateLockedNotes(localPassword, targetPassword, started), dispatch, onStarted, bulkChangeRunning, false);
+export const startNoteLockKeyMigration = (localPassword: string, targetPassword: string, dispatch: Dispatch, onStarted: ()=> void, bulkChangeRunning: boolean, backupExportRunning = false) => {
+	return startInBackground(started => migrateLockedNotes(localPassword, targetPassword, started), dispatch, onStarted, bulkChangeRunning, backupExportRunning, false);
 };
 
-export const startNoteLockReencrypt = (password: string, dispatch: Dispatch, onStarted: ()=> void, bulkChangeRunning: boolean) => {
-	return startInBackground(started => reencryptLockedNotes(password, started), dispatch, onStarted, bulkChangeRunning, true);
+export const startNoteLockReencrypt = (password: string, dispatch: Dispatch, onStarted: ()=> void, bulkChangeRunning: boolean, backupExportRunning = false) => {
+	return startInBackground(started => reencryptLockedNotes(password, started), dispatch, onStarted, bulkChangeRunning, backupExportRunning, true);
 };
 
 // The notes a run left under the local key, so the banner offers a retry or a skip.
@@ -196,17 +219,26 @@ export const notMigratedMessage = (status: NoteLockMigrationStatus) => {
 };
 
 // Notes already moved to the parked key need it, so a sync must not drop or replace it.
+const usesKey = async (body: string, keyId: string) => {
+	try {
+		return (await EncryptionService.instance().decodeHeaderString(body, true)).masterKeyId === keyId;
+	} catch {
+		// A body that is not note lock ciphertext cannot use the key.
+		return false;
+	}
+};
+
 export const parkedNoteLockKeyInUse = async () => {
 	const conflict = noteLockKeyConflict();
 	if (!conflict) return false;
 	for (const noteId of await Note.lockedNoteIds()) {
 		const { body, encryption_applied } = await Note.load(noteId, { fields: ['id', 'body', 'encryption_applied'] });
-		if (encryption_applied) continue;
-		try {
-			if ((await EncryptionService.instance().decodeHeaderString(body, true)).masterKeyId === conflict.noteLockKey.id) return true;
-		} catch {
-			// A body that is not note lock ciphertext cannot use the parked key.
-		}
+		if (!encryption_applied && await usesKey(body, conflict.noteLockKey.id)) return true;
+	}
+	// Note history moves even when some notes fail, so it can be the only thing on the parked key.
+	for (const revisionId of await Revision.lockedRevisionIds()) {
+		const revision = await Revision.load(revisionId);
+		if (revision && !revision.encryption_applied && await usesKey(Revision.applyTextPatch('', revision.body_diff), conflict.noteLockKey.id)) return true;
 	}
 	return false;
 };

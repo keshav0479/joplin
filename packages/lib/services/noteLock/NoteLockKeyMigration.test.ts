@@ -10,10 +10,11 @@ import NoteLockKey, { DecryptedNoteLockKey } from './NoteLockKey';
 import NoteLockNote from './NoteLockNote';
 import NoteLockService from './NoteLockService';
 import NoteLockSession from './NoteLockSession';
-import { checkNoteLockReencryptFinished, confirmAndSkipNoteLockKeyMigration, confirmAndSkipNoteLockReencrypt, finishNoteLockKeyMigration, migrateLockedNotes, notMigratedMessage, reencryptLockedNotes, startNoteLockKeyMigration, startNoteLockReencrypt } from './NoteLockKeyMigration';
+import { checkNoteLockReencryptFinished, confirmAndSkipNoteLockKeyMigration, confirmAndSkipNoteLockReencrypt, finishNoteLockKeyMigration, migrateLockedNotes, notMigratedMessage, parkedNoteLockKeyInUse, reencryptLockedNotes, startNoteLockKeyMigration, startNoteLockReencrypt, withBackupExportRunning } from './NoteLockKeyMigration';
 import eventManager, { EventName, NoteLockSessionChangeEvent } from '../../eventManager';
 import shim from '../../shim';
 import { LogLevel } from '@joplin/utils/Logger';
+import { ExportModuleOutputFormat } from '../interop/types';
 
 const localPassword = '111111';
 const targetPassword = '222222';
@@ -109,10 +110,29 @@ describe('NoteLockKeyMigration', () => {
 	it('should skip history removed by the revision service while the migration runs', async () => {
 		const note = await Note.save({ title: 'one', body: 'one', is_locked: 1 }, { useNoteLock: true });
 		const revision = await revisionService().createNoteRevision_(await Note.load(note.id), null, true);
-		jest.spyOn(Revision, 'lockedRevisionIds').mockResolvedValue(['removed-revision-id', revision.id]);
+		const spy = jest.spyOn(Revision, 'lockedRevisionIds').mockResolvedValue(['removed-revision-id', revision.id]);
+		try {
+			expect(await migrateLockedNotes(localPassword, targetPassword)).toMatchObject({ migrated: 1, failedRevisions: 0 });
+		} finally {
+			spy.mockRestore();
+		}
+	});
 
-		expect(await migrateLockedNotes(localPassword, targetPassword)).toMatchObject({ migrated: 1, failedRevisions: 0 });
-		jest.restoreAllMocks();
+	it('should count history still encrypted by sync as waiting, not failed', async () => {
+		const note = await Note.save({ title: 'one', body: 'one', is_locked: 1 }, { useNoteLock: true });
+		const revision = await revisionService().createNoteRevision_(await Note.load(note.id), null, true);
+		await db().exec('UPDATE revisions SET encryption_applied = 1 WHERE id = ?', [revision.id]);
+
+		expect(await migrateLockedNotes(localPassword, targetPassword)).toMatchObject({ awaitingDecryption: 1, failedRevisions: 0 });
+	});
+
+	it('should treat the parked key as in use when only note history uses it', async () => {
+		const note = await Note.save({ title: 'one', body: 'one', is_locked: 1 }, { useNoteLock: true });
+		await revisionService().createNoteRevision_(await Note.load(note.id), null, true);
+		await migrateLockedNotes(localPassword, targetPassword);
+		await db().exec('DELETE FROM notes WHERE id = ?', [note.id]);
+
+		expect(await parkedNoteLockKeyInUse()).toBe(true);
 	});
 
 	it('should leave notes already under the target key alone on retry', async () => {
@@ -211,12 +231,17 @@ describe('NoteLockKeyMigration', () => {
 		expect(await bodyDecryptedWith(note.id, decryptedTargetKey)).toBe('one');
 	});
 
-	it('should not start while a bulk note lock change is running', async () => {
+	it('should not start while a bulk note lock change or a backup export is running', async () => {
 		const note = await Note.save({ title: 'one', body: 'one', is_locked: 1 }, { useNoteLock: true });
 		const bodyBefore = (await Note.load(note.id)).body;
 		const dispatch = jest.fn();
 
 		await expect(startNoteLockKeyMigration(localPassword, targetPassword, dispatch, jest.fn(), true)).rejects.toThrow('Please wait until the current note lock change has finished.');
+		await expect(startNoteLockKeyMigration(localPassword, targetPassword, dispatch, jest.fn(), false, true)).rejects.toThrow('Please wait until the current export has finished.');
+		// A backup that starts while the passwords are checked is caught at the start of the run itself.
+		await withBackupExportRunning(ExportModuleOutputFormat.Jex, async () => {
+			await expect(startNoteLockKeyMigration(localPassword, targetPassword, dispatch, jest.fn(), false, false)).rejects.toThrow('Please wait until the current export has finished.');
+		});
 		expect(dispatch).not.toHaveBeenCalled();
 		expect((await Note.load(note.id)).body).toBe(bodyBefore);
 	});
