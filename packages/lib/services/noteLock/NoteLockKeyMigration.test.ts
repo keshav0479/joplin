@@ -237,6 +237,8 @@ describe('NoteLockKeyMigration', () => {
 		const dispatch = jest.fn();
 
 		await expect(startNoteLockKeyMigration(localPassword, targetPassword, dispatch, jest.fn(), true)).rejects.toThrow('Please wait until the current note lock change has finished.');
+		// Checked where the run starts, after the passwords, so a wrong password is still reported first.
+		await expect(startNoteLockKeyMigration(localPassword, 'wrong', dispatch, jest.fn(), true)).rejects.not.toThrow('Please wait until the current note lock change has finished.');
 		await expect(startNoteLockKeyMigration(localPassword, targetPassword, dispatch, jest.fn(), false, true)).rejects.toThrow('Please wait until the current export has finished.');
 		// A backup that starts while the passwords are checked is caught at the start of the run itself.
 		await withBackupExportRunning(ExportModuleOutputFormat.Jex, async () => {

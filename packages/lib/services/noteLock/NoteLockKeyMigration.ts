@@ -34,10 +34,13 @@ export interface NoteLockKeyMigrationResult {
 
 // Re-encrypts the notes locked with the local key to the target key; notes already done are left alone, so a retry only
 // touches the rest. A re-encryption uses the same key on both sides and only rewrites what an older encryption method left.
-const runMigration = async (localKey: DecryptedNoteLockKey, targetKey: DecryptedNoteLockKey, reencrypt: boolean, onStarted: ()=> void) => {
+// Checked here, after the passwords, so nothing can start in between the checks and the run.
+const runMigration = async (localKey: DecryptedNoteLockKey, targetKey: DecryptedNoteLockKey, reencrypt: boolean, onStarted: ()=> void, bulkChangeRunning: boolean, backupExportRunning: boolean) => {
 	if (NoteLockSession.instance().isMigrating()) throw new Error(_('This cannot be done while a migration is in progress.'));
-	// Checked again in the same tick as the start, since a backup can start while the passwords are checked.
-	if (backupExportsRunning) throw new Error(_('Please wait until the current export has finished.'));
+	// A note locked by the bulk change after the migration passed it would stay under the old key or method.
+	if (bulkChangeRunning) throw new Error(_('Please wait until the current note lock change has finished.'));
+	// The backup would hold notes under the new key without the key file for it.
+	if (backupExportRunning || backupExportsRunning) throw new Error(_('Please wait until the current export has finished.'));
 	const encryptionService = EncryptionService.instance();
 	const isDone = (header: Record<string, string | number>) => {
 		return header.masterKeyId === targetKey.id && (!reencrypt || header.encryptionMethod === encryptionService.defaultEncryptionMethod());
@@ -102,7 +105,7 @@ const runMigration = async (localKey: DecryptedNoteLockKey, targetKey: Decrypted
 };
 
 // The local key stays until finish, so an interrupted run loses nothing. onStarted runs once both passwords are accepted.
-export const migrateLockedNotes = async (localPassword: string, targetPassword: string, onStarted: ()=> void = null) => {
+export const migrateLockedNotes = async (localPassword: string, targetPassword: string, onStarted: ()=> void = null, bulkChangeRunning = false, backupExportRunning = false) => {
 	if (!isNoteLockEnabled()) throw new Error('Note lock is not enabled');
 	const conflict = noteLockKeyConflict();
 	if (!conflict) throw new Error('No note lock key conflict to migrate');
@@ -113,16 +116,16 @@ export const migrateLockedNotes = async (localPassword: string, targetPassword: 
 	};
 	// A sync may have replaced the parked key while the passwords were checked. From here the sync leaves it alone.
 	if (noteLockKeyConflict()?.noteLockKey.id !== targetKey.id) throw new Error(_('The note lock key on the sync target changed. Please try again.'));
-	return runMigration(localKey, targetKey, false, onStarted);
+	return runMigration(localKey, targetKey, false, onStarted, bulkChangeRunning, backupExportRunning);
 };
 
 // Moves the locked notes and their history to the current default encryption method, keeping the key.
-export const reencryptLockedNotes = async (password: string, onStarted: ()=> void = null) => {
+export const reencryptLockedNotes = async (password: string, onStarted: ()=> void = null, bulkChangeRunning = false, backupExportRunning = false) => {
 	if (!isNoteLockEnabled()) throw new Error('Note lock is not enabled');
 	// The key migration replaces the key these notes would be re-encrypted with.
 	if (noteLockKeyConflict()) throw new Error(_('This cannot be done while a migration is in progress.'));
 	const key = await NoteLockKey.instance().decrypt(password);
-	return runMigration(key, key, true, onStarted);
+	return runMigration(key, key, true, onStarted, bulkChangeRunning, backupExportRunning);
 };
 
 // Locked notes stay closed while a run goes, so after a run with no failures no note is left under the local key, apart
@@ -170,11 +173,7 @@ export const checkNoteLockReencryptFinished = () => {
 
 // Runs in the background once the passwords are accepted, so the app stays usable, and reports its progress for the
 // banners. A run with failures keeps the migration open for a retry or a skip.
-const startInBackground = async (run: (onStarted: ()=> void)=> Promise<NoteLockKeyMigrationResult>, dispatch: Dispatch, onStarted: ()=> void, bulkChangeRunning: boolean, backupExportRunning: boolean, reencrypt: boolean) => {
-	// A note locked by the bulk change after the migration passed it would stay under the old key or method.
-	if (bulkChangeRunning) throw new Error(_('Please wait until the current note lock change has finished.'));
-	// The backup would hold notes under the new key without the key file for it.
-	if (backupExportRunning) throw new Error(_('Please wait until the current export has finished.'));
+const startInBackground = async (run: (onStarted: ()=> void)=> Promise<NoteLockKeyMigrationResult>, dispatch: Dispatch, onStarted: ()=> void, reencrypt: boolean) => {
 	let started = false;
 	let result: NoteLockKeyMigrationResult;
 	try {
@@ -202,11 +201,11 @@ const startInBackground = async (run: (onStarted: ()=> void)=> Promise<NoteLockK
 };
 
 export const startNoteLockKeyMigration = (localPassword: string, targetPassword: string, dispatch: Dispatch, onStarted: ()=> void, bulkChangeRunning: boolean, backupExportRunning = false) => {
-	return startInBackground(started => migrateLockedNotes(localPassword, targetPassword, started), dispatch, onStarted, bulkChangeRunning, backupExportRunning, false);
+	return startInBackground(started => migrateLockedNotes(localPassword, targetPassword, started, bulkChangeRunning, backupExportRunning), dispatch, onStarted, false);
 };
 
 export const startNoteLockReencrypt = (password: string, dispatch: Dispatch, onStarted: ()=> void, bulkChangeRunning: boolean, backupExportRunning = false) => {
-	return startInBackground(started => reencryptLockedNotes(password, started), dispatch, onStarted, bulkChangeRunning, backupExportRunning, true);
+	return startInBackground(started => reencryptLockedNotes(password, started, bulkChangeRunning, backupExportRunning), dispatch, onStarted, true);
 };
 
 // The notes a run left under the local key, so the banner offers a retry or a skip.
