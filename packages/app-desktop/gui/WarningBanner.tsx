@@ -201,7 +201,8 @@ const WarningBanner: React.FC<Props> = props => {
 			onDismissNoteLockMigrationStatus,
 		);
 	} else if (props.noteLockReencryptPending) {
-		// The run left notes behind before the app was restarted, which drops the run's own status.
+		// Only reached after a restart: a run that ends in this session, with or without failures, shows one of the banners
+		// above instead. The restart drops the run's own status, so only the pending setting is left.
 		msg = renderNotificationMessage(
 			_('The re-encryption of your locked notes has not finished. Synchronisation is disabled until it is finished or skipped.'),
 			_('Retry'),
