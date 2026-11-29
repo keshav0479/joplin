@@ -10,6 +10,7 @@ import Dialog from '@joplin/lib/components/Dialog';
 import DialogTitle from '../DialogTitle';
 import LabelledPasswordInput from '../PasswordInput/LabelledPasswordInput';
 import { startNoteLockReencrypt } from '@joplin/lib/services/noteLock/NoteLockKeyMigration';
+import NoteLockKey from '@joplin/lib/services/noteLock/NoteLockKey';
 
 interface Props {
 	themeId: number;
@@ -21,6 +22,7 @@ export default function(props: Props) {
 	const [reencrypting, setReencrypting] = useState(false);
 	const [errorMessage, setErrorMessage] = useState('');
 	const bulkChangeRunning = useSelector((state: AppState) => state.noteLockBulkChangeRunning);
+	const backupExportRunning = useSelector((state: AppState) => state.noteLockBackupExportRunning);
 
 	const onClose = useCallback(() => {
 		props.dispatch({
@@ -40,17 +42,26 @@ export default function(props: Props) {
 		}
 
 		if (event.buttonName === 'ok') {
-			if (await shim.showMessageBox(_('Are you sure you want to re-encrypt your locked notes?'), { buttons: [_('Yes'), _('No')], type: MessageBoxType.Confirm, cancelId: 1 }) !== 0) return;
 			setReencrypting(true);
 			setErrorMessage('');
 			try {
-				await startNoteLockReencrypt(password, props.dispatch, onClose, bulkChangeRunning);
+				// The password is checked first, so the question is only asked when the run can go ahead.
+				await NoteLockKey.instance().decrypt(password);
+				if (await shim.showMessageBox(_('Are you sure you want to re-encrypt your locked notes?'), { buttons: [_('Yes'), _('No')], type: MessageBoxType.Confirm, cancelId: 1 }) !== 0) {
+					setReencrypting(false);
+					return;
+				}
+				// The progress banner shows on the note list, not on the settings screen.
+				await startNoteLockReencrypt(password, props.dispatch, () => {
+					onClose();
+					props.dispatch({ type: 'NAV_BACK' });
+				}, bulkChangeRunning, backupExportRunning);
 			} catch (error) {
 				setErrorMessage(error.name === 'OperationError' ? _('Invalid password') : error.message);
 				setReencrypting(false);
 			}
 		}
-	}, [password, onClose, props.dispatch, bulkChangeRunning]);
+	}, [password, onClose, props.dispatch, bulkChangeRunning, backupExportRunning]);
 
 	return (
 		<Dialog onCancel={reencrypting ? undefined : onClose} className="note-lock-migration-dialog">
