@@ -11,6 +11,12 @@ jest.mock('@joplin/lib/services/noteLock/NoteLockKeyMigration', () => ({
 	startNoteLockReencrypt: jest.fn(),
 }));
 
+const decryptMock = jest.fn();
+jest.mock('@joplin/lib/services/noteLock/NoteLockKey', () => ({
+	__esModule: true,
+	default: { instance: () => ({ decrypt: decryptMock }) },
+}));
+
 // Same jsdom setup as the migration dialog test.
 shim.setReactDom(ReactDom);
 (globalThis as unknown as { React: typeof React }).React = React;
@@ -21,7 +27,7 @@ const startMock = startNoteLockReencrypt as jest.Mock;
 
 const renderDialog = () => {
 	const dispatch = jest.fn();
-	const store = createStore(() => ({ noteLockBulkChangeRunning: false }));
+	const store = createStore(() => ({ noteLockBulkChangeRunning: false, noteLockBackupExportRunning: false }));
 	render(<Provider store={store}><NoteLockReencryptDialog themeId={1} dispatch={dispatch}/></Provider>);
 	fireEvent.change(screen.getByLabelText('Note lock password'), { target: { value: 'password' } });
 	return dispatch;
@@ -32,7 +38,8 @@ describe('NoteLockReencryptDialog/Dialog', () => {
 		jest.clearAllMocks();
 	});
 
-	test('should start only once the re-encryption is confirmed, then close', async () => {
+	test('should start only once the re-encryption is confirmed, then close and go back to the note list', async () => {
+		decryptMock.mockResolvedValue({});
 		const showMessageBox = jest.spyOn(shim, 'showMessageBox').mockResolvedValueOnce(1).mockResolvedValueOnce(0);
 		startMock.mockImplementation(async (_password: string, _dispatch: unknown, onStarted: ()=> void) => onStarted());
 		const dispatch = renderDialog();
@@ -43,19 +50,22 @@ describe('NoteLockReencryptDialog/Dialog', () => {
 
 		fireEvent.click(screen.getByText('Re-encrypt notes'));
 		await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: 'DIALOG_CLOSE', name: 'noteLockReencrypt' }));
+		expect(dispatch).toHaveBeenCalledWith({ type: 'NAV_BACK' });
 		expect(showMessageBox.mock.calls[0][0]).toBe('Are you sure you want to re-encrypt your locked notes?');
-		expect(startMock).toHaveBeenCalledWith('password', dispatch, expect.any(Function), false);
+		expect(startMock).toHaveBeenCalledWith('password', dispatch, expect.any(Function), false, false);
 		showMessageBox.mockRestore();
 	});
 
-	test('should report a wrong password and stay open', async () => {
+	test('should report a wrong password before asking, and stay open', async () => {
 		const showMessageBox = jest.spyOn(shim, 'showMessageBox').mockResolvedValue(0);
-		startMock.mockRejectedValue(Object.assign(new Error('bad'), { name: 'OperationError' }));
+		decryptMock.mockRejectedValue(Object.assign(new Error('bad'), { name: 'OperationError' }));
 		const dispatch = renderDialog();
 
 		fireEvent.click(screen.getByText('Re-encrypt notes'));
 
 		expect((await screen.findByRole('alert')).textContent).toContain('Invalid password');
+		expect(showMessageBox).not.toHaveBeenCalled();
+		expect(startMock).not.toHaveBeenCalled();
 		expect(dispatch).not.toHaveBeenCalled();
 		showMessageBox.mockRestore();
 	});

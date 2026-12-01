@@ -199,7 +199,7 @@ export default class InteropService {
 					target: FileSystemItem.File,
 					isNoteArchive: false,
 					description: _('HTML File'),
-					supportsMobile: false,
+					supportsMobile: true,
 				}, () => new InteropService_Exporter_Html()),
 
 				makeExportModule({
@@ -381,6 +381,8 @@ export default class InteropService {
 	}
 
 	public async export(options: ExportOptions): Promise<ImportExportResult> {
+		// A running migration moves locked notes and keys under the export.
+		if (NoteLockSession.instance().isMigrating()) throw new Error(_('This cannot be done while a migration is in progress.'));
 		options = {
 			format: ExportModuleOutputFormat.Jex,
 			...options,
