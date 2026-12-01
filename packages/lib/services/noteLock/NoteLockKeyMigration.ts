@@ -86,7 +86,11 @@ const runMigration = async (localKey: DecryptedNoteLockKey, targetKey: Decrypted
 				}
 				const body = Revision.applyTextPatch('', revision.body_diff);
 				const header = await encryptionService.decodeHeaderString(body, true);
-				if (isDone(header) || header.masterKeyId !== localKey.id) continue;
+				if (isDone(header)) continue;
+				if (header.masterKeyId !== localKey.id) {
+					result.skipped++;
+					continue;
+				}
 				const plainBody = await NoteLockService.withDecryptedKey(scoped => scoped.decryptString(body), localKey);
 				const targetBody = await NoteLockService.withDecryptedKey(scoped => scoped.encryptString(plainBody), targetKey);
 				// One millisecond later, so it is uploaded and other devices download it, while new history snapshots are still
@@ -144,7 +148,7 @@ export const confirmAndSkipNoteLockKeyMigration = async (dispatch: Dispatch) => 
 
 // A JEX or RAW backup writes the note lock keys its locked notes need, so a migration must not start while one runs.
 export const withBackupExportRunning = async <T>(format: string, run: ()=> Promise<T>) => {
-	if (!isNoteLockEnabled() || (format !== ExportModuleOutputFormat.Jex && format !== ExportModuleOutputFormat.Raw)) return run();
+	if (format !== ExportModuleOutputFormat.Jex && format !== ExportModuleOutputFormat.Raw) return run();
 	if (backupExportsRunning++ === 0) BaseModel.dispatch({ type: 'NOTE_LOCK_BACKUP_EXPORT_RUNNING_SET', value: true });
 	try {
 		return await run();
@@ -217,32 +221,15 @@ export const notMigratedMessage = (status: NoteLockMigrationStatus) => {
 	return withSkippedCount(parts.join(' '), status);
 };
 
-// Notes already moved to the parked key need it, so a sync must not drop or replace it.
-const usesKey = async (body: string, keyId: string) => {
-	try {
-		return (await EncryptionService.instance().decodeHeaderString(body, true)).masterKeyId === keyId;
-	} catch {
-		// A body that is not note lock ciphertext cannot use the key.
-		return false;
-	}
-};
-
+// Anything locked could be on the parked key, so a sync must not drop or replace it. Which key each item uses is not
+// read: that would mean reading every locked item at sync time, and performance matters more here than avoiding a
+// migration that turns out to have nothing to move.
 export const parkedNoteLockKeyInUse = async () => {
-	const conflict = noteLockKeyConflict();
-	if (!conflict) return false;
-	for (const noteId of await Note.lockedNoteIds()) {
-		const { body, encryption_applied } = await Note.load(noteId, { fields: ['id', 'body', 'encryption_applied'] });
-		if (!encryption_applied && await usesKey(body, conflict.noteLockKey.id)) return true;
-	}
-	// Note history moves even when some notes fail, so it can be the only thing on the parked key.
-	for (const revisionId of await Revision.lockedRevisionIds()) {
-		const revision = await Revision.load(revisionId);
-		if (revision && !revision.encryption_applied && await usesKey(Revision.applyTextPatch('', revision.body_diff), conflict.noteLockKey.id)) return true;
-	}
-	return false;
+	if (!noteLockKeyConflict()) return false;
+	return await Note.hasLockedNotes() || await Revision.hasLockedRevisions();
 };
 
 export const withSkippedCount = (message: string, status: NoteLockMigrationStatus) => {
 	if (!status.skipped) return message;
-	return `${message} ${_n('%d locked note was skipped because it is locked with another key.', '%d locked notes were skipped because they are locked with another key.', status.skipped, status.skipped)}`;
+	return `${message} ${_n('%d locked item was skipped because it is locked with another key.', '%d locked items were skipped because they are locked with another key.', status.skipped, status.skipped)}`;
 };
