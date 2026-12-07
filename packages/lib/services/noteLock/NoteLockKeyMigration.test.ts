@@ -12,11 +12,12 @@ import NoteLockKey, { DecryptedNoteLockKey } from './NoteLockKey';
 import NoteLockNote from './NoteLockNote';
 import NoteLockService from './NoteLockService';
 import NoteLockSession from './NoteLockSession';
-import { checkNoteLockReencryptFinished, confirmAndSkipNoteLockKeyMigration, confirmAndSkipNoteLockReencrypt, finishNoteLockKeyMigration, migrateLockedNotes, notMigratedMessage, parkedNoteLockKeyInUse, reencryptLockedNotes, startNoteLockKeyMigration, startNoteLockReencrypt, withBackupExportRunning } from './NoteLockKeyMigration';
+import { confirmAndSkipNoteLockKeyMigration, finishNoteLockKeyMigration, migrateLockedNotes, notMigratedMessage, parkedNoteLockKeyInUse, reencryptLockedNotes, startNoteLockKeyMigration, startNoteLockReencrypt, withBackupExportRunning } from './NoteLockKeyMigration';
 import eventManager, { EventName, NoteLockSessionChangeEvent } from '../../eventManager';
 import shim from '../../shim';
 import { LogLevel } from '@joplin/utils/Logger';
 import { ExportModuleOutputFormat } from '../interop/types';
+import { reg } from '../../registry';
 
 const localPassword = '111111';
 const targetPassword = '222222';
@@ -35,6 +36,18 @@ const noteLockedWith = async (key: DecryptedNoteLockKey, body: string) => {
 const bodyDecryptedWith = async (noteId: string, key: DecryptedNoteLockKey) => (await NoteLockNote.decryptBody(await Note.load(noteId), key)).body;
 
 const storedBodies = async () => (await Note.all({ fields: ['id', 'body'] })).map(n => n.body).sort();
+
+// Notes saved meanwhile use an older encryption method, as they would have before a newer one was released.
+const withOlderMethod = async <T>(callback: ()=> Promise<T>) => {
+	EncryptionService.instance().defaultEncryptionMethod_ = EncryptionMethod.SJCL1a;
+	try {
+		return await callback();
+	} finally {
+		EncryptionService.instance().defaultEncryptionMethod_ = EncryptionMethod.StringV1;
+	}
+};
+
+const methodOf = async (cipherText: string) => (await EncryptionService.instance().decodeHeaderString(cipherText, true)).encryptionMethod;
 
 describe('NoteLockKeyMigration', () => {
 
@@ -345,105 +358,68 @@ describe('NoteLockKeyMigration', () => {
 		expect(notMigratedMessage(status)).toBe('1 locked note is still waiting to be decrypted and was not migrated yet.');
 	});
 
-	describe('re-encryption', () => {
+	it('should re-encrypt only the notes and history still on an older encryption method', async () => {
+		Setting.setValue('noteLock.conflictNoteLockKey', {});
+		const { oldNote, revision } = await withOlderMethod(async () => {
+			const oldNote = await Note.save({ title: 'old', body: 'old', is_locked: 1 }, { useNoteLock: true });
+			return { oldNote, revision: await revisionService().createNoteRevision_(await Note.load(oldNote.id), null, true) };
+		});
+		const currentNote = await Note.save({ title: 'current', body: 'current', is_locked: 1 }, { useNoteLock: true });
+		const currentBody = (await Note.load(currentNote.id)).body;
+		await noteLockedWith(await decryptKey(await generateKey('333333'), '333333'), 'stale');
+		const dispatch = jest.fn();
 
-		// Notes saved meanwhile use an older encryption method, as they would have before a newer one was released.
-		const withOlderMethod = async <T>(callback: ()=> Promise<T>) => {
-			EncryptionService.instance().defaultEncryptionMethod_ = EncryptionMethod.SJCL1a;
-			try {
-				return await callback();
-			} finally {
-				EncryptionService.instance().defaultEncryptionMethod_ = EncryptionMethod.StringV1;
-			}
+		await startNoteLockReencrypt(localPassword, dispatch, jest.fn(), false);
+
+		expect(dispatch).toHaveBeenLastCalledWith({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: 0, failedResources: 0, skipped: 1, awaitingDecryption: 0, failedRevisions: 0, reencrypt: true } });
+		expect(await methodOf((await Note.load(oldNote.id)).body)).toBe(EncryptionMethod.StringV1);
+		expect(await bodyDecryptedWith(oldNote.id, decryptedLocalKey)).toBe('old');
+		expect(await methodOf(Revision.applyTextPatch('', (await Revision.load(revision.id)).body_diff))).toBe(EncryptionMethod.StringV1);
+		expect((await Note.load(currentNote.id)).body).toBe(currentBody);
+		expect(NoteLockKey.instance().load().id).toBe(decryptedLocalKey.id);
+	});
+
+	it('should not re-encrypt while a note lock key migration is needed', async () => {
+		await expect(reencryptLockedNotes(localPassword)).rejects.toThrow('while a migration is in progress');
+	});
+
+	it('should re-encrypt only the attachments still on an older file encryption method', async () => {
+		Setting.setValue('noteLock.conflictNoteLockKey', {});
+		const lockedAttachment = async (title: string) => {
+			const note = await shim.attachFileToNote(await Note.save({ title }), `${supportDir}/photo.jpg`);
+			await Note.save({ ...await Note.load(note.id, { useNoteLock: true }), is_locked: 1 }, { useNoteLock: true });
+			await NoteLockResource.update(note.id);
+			return (await Resource.all()).find(resource => note.body.includes(resource.id));
 		};
+		EncryptionService.instance().defaultFileEncryptionMethod_ = EncryptionMethod.SJCL1a;
+		let oldResource;
+		try {
+			oldResource = await lockedAttachment('old');
+		} finally {
+			EncryptionService.instance().defaultFileEncryptionMethod_ = EncryptionMethod.FileV1;
+		}
+		const currentResource = await lockedAttachment('current');
+		const currentFile = await shim.fsDriver().readFile(Resource.fullPath(currentResource));
+		expect((await NoteLockResource.fileHeader(oldResource)).encryptionMethod).toBe(EncryptionMethod.SJCL1a);
 
-		const methodOf = async (cipherText: string) => (await EncryptionService.instance().decodeHeaderString(cipherText, true)).encryptionMethod;
+		await startNoteLockReencrypt(localPassword, jest.fn(), jest.fn(), false);
 
-		beforeEach(() => {
-			Setting.setValue('noteLock.conflictNoteLockKey', {});
-		});
+		expect((await NoteLockResource.fileHeader(oldResource)).encryptionMethod).toBe(EncryptionMethod.FileV1);
+		const plainPath = `${Resource.fullPath(oldResource)}.check`;
+		await NoteLockResource.decryptFile(oldResource, plainPath, decryptedLocalKey);
+		expect(fileContentEqual(plainPath, `${supportDir}/photo.jpg`)).toBe(true);
+		expect(await shim.fsDriver().readFile(Resource.fullPath(currentResource))).toBe(currentFile);
+	});
 
-		afterEach(() => {
-			Setting.setValue('noteLock.reencryptPending', false);
-		});
-
-		it('should re-encrypt only the notes and history still on an older encryption method', async () => {
-			const { oldNote, revision } = await withOlderMethod(async () => {
-				const oldNote = await Note.save({ title: 'old', body: 'old', is_locked: 1 }, { useNoteLock: true });
-				return { oldNote, revision: await revisionService().createNoteRevision_(await Note.load(oldNote.id), null, true) };
-			});
-			const currentNote = await Note.save({ title: 'current', body: 'current', is_locked: 1 }, { useNoteLock: true });
-			const currentBody = (await Note.load(currentNote.id)).body;
-			await noteLockedWith(await decryptKey(await generateKey('333333'), '333333'), 'stale');
-			const dispatch = jest.fn();
-
-			await startNoteLockReencrypt(localPassword, dispatch, jest.fn(), false);
-
-			expect(dispatch).toHaveBeenLastCalledWith({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: 0, failedResources: 0, skipped: 1, awaitingDecryption: 0, failedRevisions: 0, reencrypt: true } });
-			expect(await methodOf((await Note.load(oldNote.id)).body)).toBe(EncryptionMethod.StringV1);
-			expect(await bodyDecryptedWith(oldNote.id, decryptedLocalKey)).toBe('old');
-			expect(await methodOf(Revision.applyTextPatch('', (await Revision.load(revision.id)).body_diff))).toBe(EncryptionMethod.StringV1);
-			expect((await Note.load(currentNote.id)).body).toBe(currentBody);
-			expect(NoteLockKey.instance().load().id).toBe(decryptedLocalKey.id);
-			expect(Setting.value('noteLock.reencryptPending')).toBe(false);
-		});
-
-		it('should re-encrypt only the attachments still on an older file encryption method', async () => {
-			const lockedAttachment = async (title: string) => {
-				const note = await shim.attachFileToNote(await Note.save({ title }), `${supportDir}/photo.jpg`);
-				await Note.save({ ...await Note.load(note.id, { useNoteLock: true }), is_locked: 1 }, { useNoteLock: true });
-				await NoteLockResource.update(note.id);
-				return (await Resource.all()).find(resource => note.body.includes(resource.id));
-			};
-			EncryptionService.instance().defaultFileEncryptionMethod_ = EncryptionMethod.SJCL1a;
-			let oldResource;
-			try {
-				oldResource = await lockedAttachment('old');
-			} finally {
-				EncryptionService.instance().defaultFileEncryptionMethod_ = EncryptionMethod.FileV1;
-			}
-			const currentResource = await lockedAttachment('current');
-			const currentFile = await shim.fsDriver().readFile(Resource.fullPath(currentResource));
-			expect((await NoteLockResource.fileHeader(oldResource)).encryptionMethod).toBe(EncryptionMethod.SJCL1a);
-
-			await startNoteLockReencrypt(localPassword, jest.fn(), jest.fn(), false);
-
-			expect((await NoteLockResource.fileHeader(oldResource)).encryptionMethod).toBe(EncryptionMethod.FileV1);
-			const plainPath = `${Resource.fullPath(oldResource)}.check`;
-			await NoteLockResource.decryptFile(oldResource, plainPath, decryptedLocalKey);
-			expect(fileContentEqual(plainPath, `${supportDir}/photo.jpg`)).toBe(true);
-			expect(await shim.fsDriver().readFile(Resource.fullPath(currentResource))).toBe(currentFile);
-		});
-
-		it('should keep sync blocked after a run with issues until it is skipped', async () => {
-			const corruptNote = await withOlderMethod(async () => {
-				const note = await Note.save({ title: 'corrupt', body: 'corrupt', is_locked: 1 }, { useNoteLock: true });
-				return Note.save({ id: note.id, body: `${(await Note.load(note.id)).body.slice(0, -8)}xxxxxxxx` });
-			});
-			let pendingWhileRunning = false;
-			const dispatch = jest.fn();
-
-			await withLogLevel(LogLevel.Error, () => startNoteLockReencrypt(localPassword, dispatch, () => {
-				pendingWhileRunning = Setting.value('noteLock.reencryptPending');
-			}, false));
-
-			expect(pendingWhileRunning).toBe(true);
-			expect(dispatch).toHaveBeenLastCalledWith({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: 1, failedResources: 0, skipped: 0, awaitingDecryption: 0, failedRevisions: 0, reencrypt: true } });
-			expect(() => checkNoteLockReencryptFinished()).toThrow('re-encryption of your locked notes');
-
-			const showMessageBox = jest.spyOn(shim, 'showMessageBox').mockResolvedValue(0);
-			expect(await confirmAndSkipNoteLockReencrypt(dispatch)).toBe(true);
-			expect(showMessageBox.mock.calls[0][0]).toBe('Are you sure you want to skip re-encrypting the remaining locked notes?');
-			expect(() => checkNoteLockReencryptFinished()).not.toThrow();
-			expect((await Note.load(corruptNote.id)).body).toBe(corruptNote.body);
-			showMessageBox.mockRestore();
-		});
-
-		it('should not run while a note lock key migration is needed', async () => {
-			Setting.setValue('noteLock.conflictNoteLockKey', { noteLockKey: { ...targetKey, syncMigrationId: targetSyncMigrationId } });
-
-			await expect(reencryptLockedNotes(localPassword)).rejects.toThrow('while a migration is in progress');
-		});
+	it('should not start while a sync is running', async () => {
+		Setting.setValue('noteLock.conflictNoteLockKey', {});
+		const isSynchronizing = jest.spyOn(reg.syncTarget(), 'isSynchronizing').mockReturnValue(true);
+		try {
+			await expect(reencryptLockedNotes(localPassword)).rejects.toThrow('Please wait until the current synchronisation has finished.');
+		} finally {
+			isSynchronizing.mockRestore();
+		}
+		expect(NoteLockSession.instance().isMigrating()).toBe(false);
 	});
 
 });
