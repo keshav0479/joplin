@@ -90,8 +90,9 @@ const saveLockState = async (resource: ResourceEntity, isLocked: boolean, transf
 		updated_time: now,
 		blob_updated_time: now,
 		// Recognised text can hold the same data as the file, so it goes with the lock, and the
-		// todo status lets OCR run again once the lock is removed.
-		...(isLocked ? { ocr_text: '', ocr_details: '', ocr_error: '', ocr_status: ResourceOcrStatus.Todo } : {}),
+		// todo status lets OCR run again once the lock is removed. A locked attachment also leaves
+		// any share; the share code puts it back once the lock is removed.
+		...(isLocked ? { ocr_text: '', ocr_details: '', ocr_error: '', ocr_status: ResourceOcrStatus.Todo, share_id: '', is_shared: 0 } : {}),
 	}, { autoTimestamp: false });
 	// Search only re-indexes attachments that have text, so its copy is removed here.
 	if (isLocked) await Resource.db().exec('DELETE FROM items_normalized WHERE item_id = ? AND item_type = ?', [resource.id, ModelType.Resource]);

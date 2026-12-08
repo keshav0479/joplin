@@ -159,6 +159,17 @@ describe('NoteLockResource', () => {
 		expect((await Resource.load(resource.id)).share_id).toBe('');
 	});
 
+	it('should take an attachment that is already shared out of the share when it is locked', async () => {
+		const { note, resource } = await noteWithAttachment();
+		await Resource.save({ id: resource.id, share_id: 'share1', is_shared: 1 });
+
+		await lockNote(note, true);
+
+		const locked = await Resource.load(resource.id);
+		expect(locked.share_id).toBe('');
+		expect(locked.is_shared).toBe(0);
+	});
+
 	it('should lock the attachments during a bulk lock before it returns', async () => {
 		const { note, resource } = await noteWithAttachment();
 
