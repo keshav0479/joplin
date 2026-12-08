@@ -16,11 +16,11 @@ import NoteLockSession from './NoteLockSession';
 import noteLockResourceInfos from './noteLockResourceInfos';
 
 // A locked note with an attachment, as left by the note screen's save and the background run after it.
-const lockedNoteWithAttachment = async () => {
+const lockedNoteWithAttachment = async (otherResourceId = '') => {
 	const note = await shim.attachFileToNote(await Note.save({ title: 'note' }), `${supportDir}/photo.jpg`);
 	await Note.save({ ...await Note.load(note.id, { useNoteLock: true }), is_locked: 1 }, { useNoteLock: true });
 	await NoteLockResource.update(note.id);
-	const resource: ResourceEntity = await Resource.load((await Resource.all())[0].id);
+	const resource: ResourceEntity = await Resource.load((await Resource.all()).find(r => r.id !== otherResourceId).id);
 	return { note: await Note.load(note.id), resource };
 };
 
@@ -79,6 +79,35 @@ describe('NoteLockResourceCache', () => {
 
 		expect(await shim.fsDriver().exists(path)).toBe(false);
 		expect(NoteLockResourceCache.isReady(resource)).toBe(false);
+	});
+
+	it('should stop offering every copy as soon as the session locks, and leave no plain file once a slow decryption stops', async () => {
+		await NoteLockResourceCache.initialize();
+		const { resource: done } = await lockedNoteWithAttachment();
+		const { resource: slow } = await lockedNoteWithAttachment(done.id);
+		await NoteLockResourceCache.load(done);
+		let releaseSlow: ()=> void;
+		const slowGate = new Promise<void>(resolve => { releaseSlow = resolve; });
+		const realDecryptFile = NoteLockService.prototype.decryptFile;
+		const decryptFile = jest.spyOn(NoteLockService.prototype, 'decryptFile').mockImplementation(async function(this: NoteLockService, ...args: Parameters<NoteLockService['decryptFile']>) {
+			await slowGate;
+			return realDecryptFile.apply(this, args);
+		});
+		try {
+			const slowLoading = NoteLockResourceCache.load(slow);
+
+			NoteLockSession.instance().lock();
+
+			const infos = noteLockResourceInfos(await attachedResources(`![](:/${done.id}) ![](:/${slow.id})`), true);
+			expect(infos[done.id].noteLock.path).toBeUndefined();
+			expect(infos[slow.id].noteLock.path).toBeUndefined();
+			releaseSlow();
+			await expect(slowLoading).rejects.toThrow();
+			await NoteLockResourceCache.clear();
+			expect(await shim.fsDriver().exists(NoteLockResourceCache.dir())).toBe(false);
+		} finally {
+			decryptFile.mockRestore();
+		}
 	});
 
 	it('should abandon a decryption when the note is left', async () => {

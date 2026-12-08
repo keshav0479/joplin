@@ -59,7 +59,8 @@ export default class NoteLockResourceCache {
 					const path = this.path(resource);
 					await shim.fsDriver().mkdir(this.dir());
 					await NoteLockService.withDecryptedKey(scoped => scoped.decryptFile(Resource.fullPath(resource), path, () => this.generation_ !== generation));
-					this.ready_[resource.id] = resource.blob_updated_time;
+					// A copy finished after the session locked is removed by the clear, so it is never offered.
+					if (this.generation_ === generation) this.ready_[resource.id] = resource.blob_updated_time;
 					return path;
 				} finally {
 					delete this.loading_[resource.id];
@@ -85,9 +86,10 @@ export default class NoteLockResourceCache {
 		if (!this.clearing_) {
 			this.clearing_ = (async () => {
 				try {
+					// Before any wait, so the viewers stop getting the copies as soon as the session locks.
 					this.cancelLoading();
-					await Promise.allSettled(Object.values(this.loading_));
 					this.ready_ = {};
+					await Promise.allSettled(Object.values(this.loading_));
 					await shim.fsDriver().remove(this.dir());
 				} catch (error) {
 					logger.error('Could not remove the decrypted attachments:', error);

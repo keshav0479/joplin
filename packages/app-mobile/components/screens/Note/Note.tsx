@@ -36,6 +36,7 @@ import { themeStyle, editorFont } from '../../global-style';
 import shared, { BaseNoteScreenComponent, Props as BaseProps, ScheduleSaveOptions } from '@joplin/lib/components/shared/note-screen-shared';
 import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import NoteLockSession from '@joplin/lib/services/noteLock/NoteLockSession';
+import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
 import NoteLockKey, { DecryptedNoteLockKey } from '@joplin/lib/services/noteLock/NoteLockKey';
 import NoteLockNote from '@joplin/lib/services/noteLock/NoteLockNote';
 import { disableNoteLock, enableNoteLock } from '@joplin/lib/services/noteLock/setNoteLockState';
@@ -106,6 +107,10 @@ import noteLockResourceInfos from '@joplin/lib/services/noteLock/noteLockResourc
 const emptyArray: never[] = [];
 
 const logger = Logger.create('screens/Note');
+
+// The screen remounts per note, so the next note waits here for the note being left to save and, with auto lock, for
+// the session to lock and its decrypted attachments to be removed.
+let noteLeaving: Promise<void> = Promise.resolve();
 
 interface InsertTextOptions {
 	newLine?: boolean;
@@ -656,6 +661,13 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 
 		if (isNoteLockEnabled()) eventManager.on(EventName.NoteLockNoteStateChange, this.noteLockNoteStateChange_);
 
+		if (isNoteLockEnabled()) {
+			try {
+				await noteLeaving;
+			} catch (error) {
+				logger.warn('Leaving the previous note failed:', error);
+			}
+		}
 		await shared.initState(this);
 
 		this.undoRedoService_ = new UndoRedoService();
@@ -842,11 +854,12 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 
 		if (isNoteLockEnabled()) eventManager.off(EventName.NoteLockNoteStateChange, this.noteLockNoteStateChange_);
 
-		void (async () => {
+		noteLeaving = (async () => {
 			await this.saveActionQueue(this.state.note.id).processAllNow();
 			// Auto lock only after the queue drains, so a pending locked-note save can still encrypt.
 			if (isNoteLockEnabled() && Setting.value('noteLock.lockOnNoteSwitch')) {
 				NoteLockSession.instance().lock();
+				await NoteLockResourceCache.clear();
 			}
 		})();
 
