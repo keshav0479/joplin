@@ -90,7 +90,9 @@ export const promptAndBulkSetNoteLockState = async (noteIds: string[], isLocked:
 				? _('Are you sure you want to lock all notes in this notebook and its nested notebooks? Their attachments will be locked too, except the ones that notes which are not locked also use.')
 				: _('Are you sure you want to remove lock from all notes in this notebook and its nested notebooks? This also removes the lock from their attachments, including the ones that other locked notes use.');
 		} else {
-			question = isLocked ? _('Are you sure you want to lock the selected notes?') : _('Are you sure you want to remove lock from the selected notes?');
+			question = isLocked
+				? _('Are you sure you want to lock the selected notes? Their attachments will be locked too, except the ones that notes which are not locked also use.')
+				: _('Are you sure you want to remove lock from the selected notes? This also removes the lock from their attachments, including the ones that other locked notes use.');
 		}
 		if (await shim.showMessageBox(question, { buttons: [_('Yes'), _('No')], type: MessageBoxType.Confirm, cancelId: 1 }) !== 0) return;
 		if (!await unlockNoteLockSession(prompts)) return;

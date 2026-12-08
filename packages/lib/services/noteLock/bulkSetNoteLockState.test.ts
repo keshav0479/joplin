@@ -339,8 +339,8 @@ describe('bulkSetNoteLockState', () => {
 	});
 
 	test.each([
-		[true, 'Are you sure you want to lock the selected notes?'],
-		[false, 'Are you sure you want to remove lock from the selected notes?'],
+		[true, 'Are you sure you want to lock the selected notes? Their attachments will be locked too, except the ones that notes which are not locked also use.'],
+		[false, 'Are you sure you want to remove lock from the selected notes? This also removes the lock from their attachments, including the ones that other locked notes use.'],
 	])('should confirm before changing a selection of notes (lock: %s)', async (isLocked, question) => {
 		await setUpUnlockedSession();
 		const note = isLocked ? await Note.save({ title: 'one', body: 'secret' }) : await createLockedNote({ title: 'one', body: 'secret' });
