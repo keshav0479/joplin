@@ -22,8 +22,8 @@ import { reg } from '../../registry';
 const logger = Logger.create('NoteLockKeyMigration');
 
 // The files of locked attachments are encrypted with the local key too, so they move to the target key like the notes, and
-// a re-encryption moves the ones still on an older file encryption method. One under neither key was already unreadable here
-// and is left as it is.
+// a re-encryption moves the ones still on an older file encryption method. One under neither key was already unreadable here,
+// so it is left as it is and counted as skipped.
 const migrateLockedResources = async (localKey: DecryptedNoteLockKey, targetKey: DecryptedNoteLockKey, reencrypt: boolean, result: NoteLockKeyMigrationResult) => {
 	const resources: ResourceEntity[] = await Resource.modelSelectAll('SELECT id, mime, file_extension, encryption_blob_encrypted FROM resources WHERE is_locked = 1');
 	for (const resource of resources) {
@@ -35,8 +35,11 @@ const migrateLockedResources = async (localKey: DecryptedNoteLockKey, targetKey:
 			// One that is not downloaded comes from the sync target, so it is not under the local key.
 			if ((await Resource.localState(resource)).fetch_status !== Resource.FETCH_STATUS_DONE) continue;
 			const header = await NoteLockResource.fileHeader(resource);
-			if (header.masterKeyId !== localKey.id) continue;
-			if (reencrypt && header.encryptionMethod === EncryptionService.instance().defaultFileEncryptionMethod()) continue;
+			if (header.masterKeyId === targetKey.id && (!reencrypt || header.encryptionMethod === EncryptionService.instance().defaultFileEncryptionMethod())) continue;
+			if (header.masterKeyId !== localKey.id) {
+				result.skipped++;
+				continue;
+			}
 			await NoteLockResource.changeFileKey(resource, localKey, targetKey);
 			// The new file has to sync, like the re-encrypted notes.
 			const now = Date.now();
@@ -238,7 +241,7 @@ export const notMigratedMessage = (status: NoteLockMigrationStatus) => {
 // migration that turns out to have nothing to move.
 export const parkedNoteLockKeyInUse = async () => {
 	if (!noteLockKeyConflict()) return false;
-	return await Note.hasLockedNotes() || await Revision.hasLockedRevisions();
+	return await Note.hasLockedNotes() || await Revision.hasLockedRevisions() || await Resource.hasLockedResources();
 };
 
 export const withSkippedCount = (message: string, status: NoteLockMigrationStatus) => {

@@ -35,6 +35,13 @@ const noteLockedWith = async (key: DecryptedNoteLockKey, body: string) => {
 
 const bodyDecryptedWith = async (noteId: string, key: DecryptedNoteLockKey) => (await NoteLockNote.decryptBody(await Note.load(noteId), key)).body;
 
+const lockedAttachment = async (title = 'note') => {
+	const note = await shim.attachFileToNote(await Note.save({ title }), `${supportDir}/photo.jpg`);
+	await Note.save({ ...await Note.load(note.id, { useNoteLock: true }), is_locked: 1 }, { useNoteLock: true });
+	await NoteLockResource.update(note.id);
+	return (await Resource.all()).find(resource => note.body.includes(resource.id));
+};
+
 const storedBodies = async () => (await Note.all({ fields: ['id', 'body'] })).map(n => n.body).sort();
 
 // Notes saved meanwhile use an older encryption method, as they would have before a newer one was released.
@@ -77,10 +84,7 @@ describe('NoteLockKeyMigration', () => {
 	});
 
 	it('should re-encrypt the attachments locked with the local key', async () => {
-		const note = await shim.attachFileToNote(await Note.save({ title: 'note' }), `${supportDir}/photo.jpg`);
-		await Note.save({ ...await Note.load(note.id, { useNoteLock: true }), is_locked: 1 }, { useNoteLock: true });
-		await NoteLockResource.update(note.id);
-		const resource = (await Resource.all())[0];
+		const resource = await lockedAttachment();
 		expect((await NoteLockResource.fileHeader(resource)).masterKeyId).toBe(decryptedLocalKey.id);
 
 		const result = await migrateLockedNotes(localPassword, targetPassword);
@@ -149,12 +153,14 @@ describe('NoteLockKeyMigration', () => {
 		}
 	});
 
-	it('should count history under another key as skipped, like notes', async () => {
+	it('should count history and attachments under another key as skipped, like notes', async () => {
 		const staleKey = await decryptKey(await generateKey('333333'), '333333');
 		const staleNote = await noteLockedWith(staleKey, 'stale');
 		await revisionService().createNoteRevision_(await Note.load(staleNote.id), null, true);
+		const resource = await lockedAttachment();
+		await encryptionService().encryptFile(`${supportDir}/photo.jpg`, Resource.fullPath(resource), { masterKeyId: staleKey.id, decryptedMasterKey: staleKey.plainText, isNoteLock: true });
 
-		expect(await migrateLockedNotes(localPassword, targetPassword)).toMatchObject({ skipped: 2, failedRevisions: 0 });
+		expect(await migrateLockedNotes(localPassword, targetPassword)).toMatchObject({ skipped: 3, failedRevisions: 0, failedResources: 0 });
 	});
 
 	it('should count history still encrypted by sync as waiting, not failed', async () => {
@@ -170,6 +176,13 @@ describe('NoteLockKeyMigration', () => {
 		await revisionService().createNoteRevision_(await Note.load(note.id), null, true);
 		await migrateLockedNotes(localPassword, targetPassword);
 		await db().exec('DELETE FROM notes WHERE id = ?', [note.id]);
+
+		expect(await parkedNoteLockKeyInUse()).toBe(true);
+	});
+
+	it('should treat the parked key as in use when only an attachment uses it', async () => {
+		await lockedAttachment();
+		await db().exec('DELETE FROM notes WHERE is_locked = 1');
 
 		expect(await parkedNoteLockKeyInUse()).toBe(true);
 	});
@@ -385,12 +398,6 @@ describe('NoteLockKeyMigration', () => {
 
 	it('should re-encrypt only the attachments still on an older file encryption method', async () => {
 		Setting.setValue('noteLock.conflictNoteLockKey', {});
-		const lockedAttachment = async (title: string) => {
-			const note = await shim.attachFileToNote(await Note.save({ title }), `${supportDir}/photo.jpg`);
-			await Note.save({ ...await Note.load(note.id, { useNoteLock: true }), is_locked: 1 }, { useNoteLock: true });
-			await NoteLockResource.update(note.id);
-			return (await Resource.all()).find(resource => note.body.includes(resource.id));
-		};
 		EncryptionService.instance().defaultFileEncryptionMethod_ = EncryptionMethod.SJCL1a;
 		let oldResource;
 		try {
