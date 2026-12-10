@@ -9,7 +9,7 @@ import { IconButton, Text } from 'react-native-paper';
 import Dropdown from '../Dropdown';
 import ScreenHeader, { MenuOption } from '../ScreenHeader';
 import { formatMsToLocal } from '@joplin/utils/time';
-import { useCallback, useContext, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { PrimaryButton } from '../buttons';
 import { _ } from '@joplin/lib/locale';
 import { NoteEntity, RevisionEntity } from '@joplin/lib/services/database/types';
@@ -18,7 +18,7 @@ import NoteBodyViewer from '../NoteBodyViewer/NoteBodyViewer';
 import { MarkupLanguage } from '@joplin/renderer';
 import attachedResources, { AttachedResources } from '@joplin/lib/utils/attachedResources';
 import noteLockResourceInfos from '@joplin/lib/services/noteLock/noteLockResourceInfos';
-import NoteLockSession from '@joplin/lib/services/noteLock/NoteLockSession';
+import eventManager, { EventName } from '@joplin/lib/eventManager';
 import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
 import shim, { MessageBoxType } from '@joplin/lib/shim';
 import { themeStyle } from '../global-style';
@@ -70,6 +70,20 @@ const useRevisionNote = (revisions: RevisionEntity[], revisionId: string, canDec
 	const [restoreNote, setRestoreNote] = useState<NoteEntity|null>(null);
 	const [decryptFailed, setDecryptFailed] = useState(false);
 	const [resources, setResources] = useState<AttachedResources>({});
+	// Bumped as each locked attachment finishes decrypting in the background, so the revision is shown again with it.
+	const [decryptedCount, setDecryptedCount] = useState(0);
+
+	// Keep this in sync with app-desktop/gui/NoteRevisionViewer.tsx.
+	useEffect(() => {
+		if (!isNoteLockEnabled()) return () => {};
+		const onDecrypted = () => setDecryptedCount(count => count + 1);
+		eventManager.on(EventName.NoteLockResourceDecrypted, onDecrypted);
+		return () => {
+			eventManager.off(EventName.NoteLockResourceDecrypted, onDecrypted);
+			// Leaving the revision stops its attachments decrypting.
+			NoteLockResourceCache.cancelLoading();
+		};
+	}, [revisionId]);
 
 	useAsyncEffect(async event => {
 		// Cleared before the load so a switch never keeps the previous revision's failure or restore target.
@@ -103,22 +117,13 @@ const useRevisionNote = (revisions: RevisionEntity[], revisionId: string, canDec
 		}
 		setNote(note);
 		setRestoreNote(encryptedNote);
-
-		const attached = await attachedResources(note?.body ?? '');
-		// A revision is not rendered again when a decrypted copy is ready, so it waits for them.
-		if (isNoteLockEnabled() && NoteLockSession.instance().isUnlocked()) {
-			for (const resource of Object.values(attached)) {
-				try {
-					if (resource.item?.is_locked) await NoteLockResourceCache.load(resource.item);
-				} catch {
-					// Shown with the locked placeholder instead.
-				}
-			}
-		}
-		const resources = noteLockResourceInfos(attached, !!note?.is_locked);
-		if (event.cancelled) return;
-		setResources(resources);
 	}, [revisions, revisionId, canDecrypt]);
+
+	useAsyncEffect(async event => {
+		const attached = await attachedResources(note?.body ?? '');
+		if (event.cancelled) return;
+		setResources(noteLockResourceInfos(attached, !!note?.is_locked));
+	}, [note, decryptedCount]);
 
 	return { note, restoreNote, decryptFailed, resources };
 };
