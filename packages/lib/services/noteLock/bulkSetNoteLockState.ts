@@ -24,7 +24,7 @@ export const folderTreeNoteIds = async (folderId: string) => {
 
 // A migration re-encrypts the notes locked with the local key, so a note locked with it once the migration is needed, or while
 // one runs (a re-encryption needs no key conflict), would be left behind.
-const throwIfMigrationNeeded = () => {
+export const throwIfMigrationNeeded = () => {
 	if (noteLockKeyConflict()) throw new Error(_('The note lock cannot be changed while your locked notes need to be migrated to the synced key.'));
 	if (NoteLockSession.instance().isMigrating()) throw new Error(_('The note lock cannot be changed while a migration is in progress.'));
 };

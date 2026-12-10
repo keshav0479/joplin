@@ -16,7 +16,8 @@ import Resource from '@joplin/lib/models/Resource';
 import NavService from '@joplin/lib/services/NavService';
 import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import NoteLockSession from '@joplin/lib/services/noteLock/NoteLockSession';
-import { unlockNoteLockSession } from '@joplin/lib/services/noteLock/noteLockPrompts';
+import { NoteLockPrompts, unlockNoteLockSession } from '@joplin/lib/services/noteLock/noteLockPrompts';
+import toggleAttachmentLock from '@joplin/lib/services/noteLock/toggleAttachmentLock';
 import { parseResourceUrl } from '@joplin/lib/urlUtils';
 import { DialogContext } from '../DialogManager';
 import { AppState } from '../../utils/types';
@@ -53,15 +54,20 @@ function NoteBodyViewer(props: Props) {
 
 	const onJoplinLinkClick = useCallback(async (message: string) => {
 		try {
+			const noteLockPrompts: NoteLockPrompts = {
+				promptPassword: label => dialogs.promptForText(label, '', true),
+				goToNoteLockSetup: () => void NavService.go('Config', { sectionName: 'noteLock' }),
+			};
+			if (isNoteLockEnabled() && message.startsWith('noteLockToggle:')) {
+				await toggleAttachmentLock(message.substring('noteLockToggle:'.length), noteLockPrompts);
+				return;
+			}
 			// Tapping a locked attachment while the session is locked asks for the password first. An image then shows in
 			// the note, so only other files are opened.
 			const resourceId = parseResourceUrl(message)?.itemId;
 			const resource = isNoteLockEnabled() && resourceId && !NoteLockSession.instance().isUnlocked() ? await Resource.load(resourceId, { fields: ['is_locked', 'mime'] }) : null;
 			if (resource?.is_locked) {
-				const unlocked = await unlockNoteLockSession({
-					promptPassword: label => dialogs.promptForText(label, '', true),
-					goToNoteLockSetup: () => void NavService.go('Config', { sectionName: 'noteLock' }),
-				});
+				const unlocked = await unlockNoteLockSession(noteLockPrompts);
 				if (!unlocked || Resource.isSupportedImageMimeType(resource.mime)) return;
 			}
 			await CommandService.instance().execute('openItem', message);

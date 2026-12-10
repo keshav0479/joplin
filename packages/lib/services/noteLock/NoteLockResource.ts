@@ -136,16 +136,31 @@ export default class NoteLockResource {
 	private static mutex_ = new Mutex();
 	private static pending_ = 0;
 
-	public static async update(noteId: string, key: DecryptedNoteLockKey = null) {
-		key = key ?? NoteLockSession.instance().decryptedKey();
+	private static async run_<T>(task: ()=> Promise<T>) {
 		this.pending_++;
 		if (this.pending_ === 1) this.dispatch({ type: 'NOTE_LOCK_RESOURCE_CHANGE_RUNNING_SET', value: true });
 		try {
-			return await this.mutex_.runExclusive(() => updateNoteResources(noteId, key));
+			return await this.mutex_.runExclusive(task);
 		} finally {
 			this.pending_--;
 			if (this.pending_ === 0) this.dispatch({ type: 'NOTE_LOCK_RESOURCE_CHANGE_RUNNING_SET', value: false });
 		}
+	}
+
+	public static async update(noteId: string, key: DecryptedNoteLockKey = null) {
+		key = key ?? NoteLockSession.instance().decryptedKey();
+		return this.run_(() => updateNoteResources(noteId, key));
+	}
+
+	// Locks or removes the lock from one attachment, in every note that uses it, for when its lock does not match its
+	// note's. The session must be unlocked.
+	public static async setLockState(resourceId: string, isLocked: boolean) {
+		const key = NoteLockSession.instance().decryptedKey();
+		await this.run_(async () => {
+			const [resource] = await downloadedResources([resourceId], !isLocked);
+			if (!resource) return;
+			await NoteLockService.withDecryptedKey(scoped => saveLockState(resource, isLocked, isLocked ? scoped.encryptFile : scoped.decryptFile), key);
+		});
 	}
 
 	// Resolves once the runs started so far are done, for work that reads the attachment files.

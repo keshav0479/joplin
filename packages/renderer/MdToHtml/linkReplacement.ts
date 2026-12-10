@@ -64,7 +64,7 @@ export default function(href: string, options: Options = null): LinkReplacementR
 
 			return {
 				resourceReady: false,
-				html: `<a class="not-loaded-resource resource-status-${resourceStatus}" data-resource-id="${resourceId}"${resourceStatus === 'locked' ? ` onclick='${htmlentities(utils.lockedResourceClickJs(options.postMessageSyntax, resourceId))}'` : ''}>` + `<img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/>`,
+				html: `<a class="not-loaded-resource resource-status-${resourceStatus}${result.noteLock?.mismatch ? ' note-lock-mismatch' : ''}" data-resource-id="${resourceId}"${resourceStatus === 'locked' ? ` onclick='${htmlentities(utils.lockedPlaceholderClickJs(result, options.postMessageSyntax, resourceId))}'` : ''}>` + `<img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/>${utils.noteLockIndicator(result, resourceId, options.postMessageSyntax)}`,
 				resource,
 				resourceFullPath: null,
 			};
@@ -148,7 +148,7 @@ export default function(href: string, options: Options = null): LinkReplacementR
 	}
 
 	return {
-		html: `<a ${attrHtml.join(' ')}>${icon}`,
+		html: `<a ${attrHtml.join(' ')}>${icon}${resourceId ? utils.noteLockIndicator(options.resources[resourceId], resourceId, options.postMessageSyntax) : ''}`,
 		resourceReady: true,
 		resource,
 		resourceFullPath: resourceFullPath,

@@ -1,5 +1,5 @@
 import defaultResourceModel from './defaultResourceModel';
-import { imageReplacement } from './utils';
+import { imageReplacement, noteLockIndicator } from './utils';
 import { describe, test, expect } from '@jest/globals';
 
 describe('utils', () => {
@@ -30,5 +30,22 @@ describe('utils', () => {
 			src: `./locked-cache/${resourceId}.png?t=1`,
 			class: 'note-lock-mismatch',
 		});
+		const lockedMismatch = render({ sessionLocked: true, mismatch: true }) as string;
+		expect(lockedMismatch).toContain('resource-status-locked note-lock-mismatch');
+		expect(lockedMismatch).toContain(`onclick="event.stopPropagation(); postMessage(&quot;noteLockToggle:${resourceId}&quot;); return false;"`);
+		expect(lockedMismatch).not.toContain('note-lock-indicator');
+		expect(render({ mismatch: true }) as string).toContain('class="note-lock-indicator"');
+	});
+
+	test('should show a padlock to tap next to an attachment whose lock does not match its note, closed or open like the attachment', () => {
+		const resourceId = 'f6afba55bdf74568ac94f8d1e3578d2c';
+		const info = (isLocked: number, mismatch: boolean) => ({ item: { id: resourceId, is_locked: isLocked }, localState: { fetch_status: 2 }, noteLock: { mismatch } });
+
+		expect(noteLockIndicator(info(1, false), resourceId, 'postMessage')).toBe('');
+		expect(noteLockIndicator(info(1, true), resourceId, null)).toBe('');
+		const closed = noteLockIndicator(info(1, true), resourceId, 'postMessage');
+		const open = noteLockIndicator(info(0, true), resourceId, 'postMessage');
+		expect(closed).toContain(`event.stopPropagation(); postMessage(&quot;noteLockToggle:${resourceId}&quot;); return false;`);
+		expect(closed).not.toBe(open);
 	});
 });

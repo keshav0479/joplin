@@ -78,6 +78,35 @@ export const lockedImage = function() {
 	`;
 };
 
+// The same padlock, open.
+export const unlockedImage = function() {
+	return `
+		<svg width="1664" height="1536" xmlns="http://www.w3.org/2000/svg">
+		    <path d="M1664 448v256c0 35-29 64-64 64h-64c-35 0-64-29-64-64V448c0-141-115-256-256-256S960 307 960 448v192h96c53 0 96 43 96 96v576c0 53-43 96-96 96H96c-53 0-96-43-96-96V736c0-53 43-96 96-96h672V448C768 202 970 0 1216 0s448 202 448 448z"/>
+		</svg>
+	`;
+};
+
+const noteLockToggleJs = (postMessageSyntax: string, resourceId: string) => {
+	return `event.stopPropagation(); ${postMessageSyntax}(${JSON.stringify(`noteLockToggle:${resourceId}`)}); return false;`;
+};
+
+// Tapping a locked attachment asks for the note lock password, or, when its note is not locked, offers to unlock the
+// session or remove the lock from the attachment, so that placeholder is its own padlock.
+export const lockedPlaceholderClickJs = (resourceInfo: ResourceInfo, postMessageSyntax: string, resourceId: string) => {
+	return resourceInfo?.noteLock?.mismatch ? noteLockToggleJs(postMessageSyntax, resourceId) : lockedResourceClickJs(postMessageSyntax, resourceId);
+};
+
+// Shown next to an attachment whose lock does not match its note's. Tapping it offers to make the attachment match.
+export const noteLockIndicator = (resourceInfo: ResourceInfo, resourceId: string, postMessageSyntax: string) => {
+	// A locked placeholder is the padlock itself.
+	if (!resourceInfo?.noteLock?.mismatch || !postMessageSyntax || (resourceInfo.item.is_locked && resourceInfo.noteLock.sessionLocked)) return '';
+	const icon = resourceInfo.item.is_locked ? lockedImage() : unlockedImage();
+	const js = noteLockToggleJs(postMessageSyntax, resourceId);
+	// A span, since it can sit inside the attachment's link, where another link would end it.
+	return `<span class="note-lock-indicator" role="button" data-resource-id="${htmlentities(resourceId)}" contenteditable="false" onclick='${htmlentities(js)}'><img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/></span>`;
+};
+
 export const lockedResourceClickJs = (postMessageSyntax: string, resourceId: string) => {
 	return `${postMessageSyntax}(${JSON.stringify(`joplin://${resourceId}`)}, { resourceId: ${JSON.stringify(resourceId)} }); return false;`;
 };
@@ -167,7 +196,7 @@ export const imageReplacement = function(ResourceModel: OptionsResourceModel, ma
 		// Preserve information necessary to restore the original markup when converting
 		// from HTML to markdown.
 		const attrs: Record<string, string> = {
-			class: `not-loaded-resource not-loaded-image-resource resource-status-${status}`,
+			class: `not-loaded-resource not-loaded-image-resource resource-status-${status}${result?.noteLock?.mismatch ? ' note-lock-mismatch' : ''}`,
 			['data-resource-id']: resourceId,
 		};
 		if ('alt' in markup) {
@@ -178,7 +207,7 @@ export const imageReplacement = function(ResourceModel: OptionsResourceModel, ma
 			attrs['data-original-after'] = markup.after;
 		}
 		// Opening a locked attachment asks for the note lock password, after which it is shown.
-		if (status === 'locked' && postMessageSyntax) attrs.onclick = lockedResourceClickJs(postMessageSyntax, resourceId);
+		if (status === 'locked' && postMessageSyntax) attrs.onclick = lockedPlaceholderClickJs(result, postMessageSyntax, resourceId);
 
 		// contenteditable="false": Improves support for the Rich Text Editor -- without this,
 		// users can add content within the <span>, which breaks the html-to-md conversion.
@@ -187,7 +216,7 @@ export const imageReplacement = function(ResourceModel: OptionsResourceModel, ma
 		return (
 			`<span ${attributesHtml(attrs)} contenteditable="false">`
 				+ `<img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/>`
-			+ '</span>'
+			+ `</span>${noteLockIndicator(result, resourceId, postMessageSyntax)}`
 		);
 	}
 	const mime = resource.mime ? resource.mime.toLowerCase() : '';

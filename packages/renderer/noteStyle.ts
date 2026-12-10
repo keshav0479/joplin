@@ -48,6 +48,23 @@ const notLoadedCss = `
 		outline: 2px dashed #e0a800;
 		outline-offset: 2px;
 	}
+
+	/* The padlock next to it, which offers to make the attachment match its note. */
+	.note-lock-indicator {
+		cursor: pointer;
+		display: inline-block;
+		vertical-align: middle;
+		margin: 0 .3em;
+	}
+
+	.note-lock-indicator img {
+		width: 1.15em;
+		height: 1.15em;
+		background: white;
+		padding: 2px !important;
+		border-radius: 2px;
+		box-shadow: 0 1px 3px #000000aa;
+	}
 `;
 
 // If we are viewing an HTML note, it means it comes from the web clipper or
