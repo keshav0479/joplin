@@ -9,7 +9,6 @@ import { ResourceEntity } from '../database/types';
 import { EventEmitter } from 'events';
 import * as chokidar from 'chokidar';
 import isNoteLockEnabled from '../noteLock/isNoteLockEnabled';
-import NoteLockService from '../noteLock/NoteLockService';
 import NoteLockResourceCache from '../noteLock/NoteLockResourceCache';
 
 type WindowId = string;
@@ -237,13 +236,10 @@ export default class ResourceEditWatcher {
 	private async copyResourceToEditablePath(resourceId: string) {
 		const resource = await Resource.load(resourceId);
 		if (!(await Resource.isReady(resource))) throw new Error(_('This attachment is not downloaded or not decrypted yet'));
-		const sourceFilePath = Resource.fullPath(resource);
+		// A locked attachment is copied from its decrypted copy, so locking the session waits for or stops the decryption.
+		const sourceFilePath = await NoteLockResourceCache.plainPath(resource);
 		const editFilePath = await this.makeEditPath(resource);
-		if (isNoteLockEnabled() && resource.is_locked) {
-			await NoteLockService.withDecryptedKey(scoped => scoped.decryptFile(sourceFilePath, editFilePath));
-		} else {
-			await shim.fsDriver().copy(sourceFilePath, editFilePath);
-		}
+		await shim.fsDriver().copy(sourceFilePath, editFilePath);
 		return { resource, editFilePath };
 	}
 

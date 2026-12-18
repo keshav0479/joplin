@@ -3,6 +3,7 @@ import Resource from '../../models/Resource';
 import Setting from '../../models/Setting';
 import shim from '../../shim';
 import { msleep } from '@joplin/utils/time';
+import Logger from '@joplin/utils/Logger';
 import eventManager, { EventName } from '../../eventManager';
 import { encryptionService, fileContentEqual, setupDatabaseAndSynchronizer, supportDir, switchClient } from '../../testing/test-utils';
 import { ResourceEntity } from '../database/types';
@@ -14,6 +15,7 @@ import NoteLockResourceCache from './NoteLockResourceCache';
 import NoteLockService from './NoteLockService';
 import NoteLockSession from './NoteLockSession';
 import noteLockResourceInfos from './noteLockResourceInfos';
+import ResourceEditWatcher from '../ResourceEditWatcher';
 
 // A locked note with an attachment, as left by the note screen's save and the background run after it.
 const lockedNoteWithAttachment = async (otherResourceId = '') => {
@@ -110,6 +112,46 @@ describe('NoteLockResourceCache', () => {
 		}
 	});
 
+	it('should make a locked session wait for an attachment being opened read-only to stop decrypting', async () => {
+		const { resource } = await lockedNoteWithAttachment();
+		const openItem = jest.fn();
+		ResourceEditWatcher.instance().initialize(new Logger(), () => {}, openItem, () => 'main');
+		let decrypting = false;
+		// Runs until cancelled, or for a second when it cannot be.
+		const decryptFile = jest.spyOn(NoteLockService.prototype, 'decryptFile').mockImplementation(async (_src: string, _dest: string, isCancelled: ()=> boolean) => {
+			decrypting = true;
+			try {
+				for (let i = 0; i < 100; i++) {
+					if (isCancelled?.()) throw new Error('Note lock decryption was cancelled');
+					await msleep(10);
+				}
+			} finally {
+				decrypting = false;
+			}
+		});
+		try {
+			const opening = (async (): Promise<Error> => {
+				try {
+					await ResourceEditWatcher.instance().openAsReadOnly(resource.id);
+					return null;
+				} catch (error) {
+					return error;
+				}
+			})();
+			for (let i = 0; i < 50 && !decrypting; i++) await msleep(10);
+			expect(decrypting).toBe(true);
+
+			NoteLockSession.instance().lock();
+			await NoteLockResourceCache.clear();
+
+			expect(decrypting).toBe(false);
+			expect((await opening)?.message).toBe('Note lock decryption was cancelled');
+			expect(openItem).not.toHaveBeenCalled();
+		} finally {
+			decryptFile.mockRestore();
+		}
+	});
+
 	it('should abandon a decryption when the note is left', async () => {
 		const { resource } = await lockedNoteWithAttachment();
 
@@ -119,6 +161,29 @@ describe('NoteLockResourceCache', () => {
 		await expect(loading).rejects.toThrow('Note lock decryption was cancelled');
 		expect(NoteLockResourceCache.isReady(resource)).toBe(false);
 		expect(await shim.fsDriver().exists(NoteLockResourceCache.path(resource))).toBe(false);
+	});
+
+	it('should decrypt again when a note is opened again while its cancelled decryption is still running', async () => {
+		const { resource } = await lockedNoteWithAttachment();
+		let releaseFirst: ()=> void;
+		const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
+		const realDecryptFile = NoteLockService.prototype.decryptFile;
+		const decryptFile = jest.spyOn(NoteLockService.prototype, 'decryptFile').mockImplementationOnce(async function(this: NoteLockService, ...args: Parameters<NoteLockService['decryptFile']>) {
+			await firstGate;
+			return realDecryptFile.apply(this, args);
+		});
+		try {
+			const first = NoteLockResourceCache.load(resource);
+			NoteLockResourceCache.cancelLoading();
+			const second = NoteLockResourceCache.load(resource);
+			releaseFirst();
+
+			await expect(first).rejects.toThrow('Note lock decryption was cancelled');
+			expect(fileContentEqual(await second, `${supportDir}/photo.jpg`)).toBe(true);
+			expect(NoteLockResourceCache.isReady(resource)).toBe(true);
+		} finally {
+			decryptFile.mockRestore();
+		}
 	});
 
 	it('should tell the viewers how to show locked attachments and start decrypting them', async () => {

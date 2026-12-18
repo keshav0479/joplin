@@ -12,6 +12,11 @@ const logger = Logger.create('NoteLockResourceCache');
 // Inside the resource directory, since the mobile viewers can only read files from there.
 const cacheDirName = 'locked-cache';
 
+interface Loading {
+	generation: number;
+	promise: Promise<string>;
+}
+
 // Decrypted copies of locked attachments, so the viewers and editors can show them. A copy is made when a note
 // shows the attachment, kept for when the note is opened again, and removed when the session locks.
 export default class NoteLockResourceCache {
@@ -20,7 +25,7 @@ export default class NoteLockResourceCache {
 	private static generation_ = 0;
 	// The blob version each copy was made from, so a changed file is decrypted again.
 	private static ready_: Record<string, number> = {};
-	private static loading_: Record<string, Promise<string>> = {};
+	private static loading_: Record<string, Loading> = {};
 	private static clearing_: Promise<void> = null;
 
 	// Copies left by a run that ended without removing them are removed at startup.
@@ -52,22 +57,26 @@ export default class NoteLockResourceCache {
 	public static async load(resource: ResourceEntity): Promise<string> {
 		if (this.clearing_) await this.clearing_;
 		if (this.isReady(resource) && await shim.fsDriver().exists(this.path(resource))) return this.path(resource);
-		if (!this.loading_[resource.id]) {
-			const generation = this.generation_;
-			this.loading_[resource.id] = (async () => {
-				try {
-					const path = this.path(resource);
-					await shim.fsDriver().mkdir(this.dir());
-					await NoteLockService.withDecryptedKey(scoped => scoped.decryptFile(Resource.fullPath(resource), path, () => this.generation_ !== generation));
-					// A copy finished after the session locked is removed by the clear, so it is never offered.
-					if (this.generation_ === generation) this.ready_[resource.id] = resource.blob_updated_time;
-					return path;
-				} finally {
-					delete this.loading_[resource.id];
-				}
-			})();
-		}
-		return this.loading_[resource.id];
+		// A decryption cancelled when the note was left is not reused, since it fails. The new one waits for it to stop,
+		// as both write the same copy.
+		const previous = this.loading_[resource.id];
+		if (previous?.generation === this.generation_) return previous.promise;
+		const loading: Loading = { generation: this.generation_, promise: null };
+		this.loading_[resource.id] = loading;
+		loading.promise = (async () => {
+			try {
+				if (previous) await previous.promise.catch(() => {});
+				const path = this.path(resource);
+				await shim.fsDriver().mkdir(this.dir());
+				await NoteLockService.withDecryptedKey(scoped => scoped.decryptFile(Resource.fullPath(resource), path, () => this.generation_ !== loading.generation));
+				// A copy finished after the session locked is removed by the clear, so it is never offered.
+				if (this.generation_ === loading.generation) this.ready_[resource.id] = resource.blob_updated_time;
+				return path;
+			} finally {
+				if (this.loading_[resource.id] === loading) delete this.loading_[resource.id];
+			}
+		})();
+		return loading.promise;
 	}
 
 	// The file to open, save or share: for a locked attachment its decrypted copy, which needs the session unlocked.
@@ -89,7 +98,7 @@ export default class NoteLockResourceCache {
 					// Before any wait, so the viewers stop getting the copies as soon as the session locks.
 					this.cancelLoading();
 					this.ready_ = {};
-					await Promise.allSettled(Object.values(this.loading_));
+					await Promise.allSettled(Object.values(this.loading_).map(loading => loading.promise));
 					await shim.fsDriver().remove(this.dir());
 				} catch (error) {
 					logger.error('Could not remove the decrypted attachments:', error);
