@@ -11,6 +11,7 @@ import Resource from '@joplin/lib/models/Resource';
 import { LoadOptions } from '@joplin/lib/models/utils/types';
 import { AppState } from '../app.reducer';
 import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
+import NoteLockSession from '@joplin/lib/services/noteLock/NoteLockSession';
 import CommandService from '@joplin/lib/services/CommandService';
 
 interface Style {
@@ -258,6 +259,11 @@ class ResourceScreenComponent extends React.Component<Props, State> {
 	public openResource(resource: InnerResource) {
 		// Opens as a read-only decrypted copy, or asks for the note lock password first.
 		if (isNoteLockEnabled() && resource.is_locked) {
+			// openItem leaves an image closed after the unlock, since in a note it shows then, but here it shows nowhere.
+			if (!NoteLockSession.instance().isUnlocked()) {
+				this.props.dispatch({ type: 'DIALOG_OPEN', name: 'noteLockUnlock', props: { successCommand: { name: 'openItem', args: [`joplin://${resource.id}`] } } });
+				return;
+			}
 			void CommandService.instance().execute('openItem', `joplin://${resource.id}`);
 			return;
 		}
