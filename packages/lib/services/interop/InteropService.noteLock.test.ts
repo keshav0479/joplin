@@ -131,6 +131,23 @@ describe('InteropService.noteLock', () => {
 		expect(result.warnings).toEqual(['1 locked attachment(s) could not be unlocked and were not exported']);
 	});
 
+	test.each([
+		['leave out a locked attachment without a warning when the locked notes are skipped', { skipLockedNotes: true }, []],
+		['not decrypt a locked attachment unless asked to, even with the session unlocked', {}, ['1 locked attachment(s) could not be unlocked and were not exported']],
+	])('should %s, like the locked notes', async (_case, options, warnings) => {
+		await setUpUnlockedSession();
+		const folder = await Folder.save({ title: 'folder' });
+		const { note, resource } = await createNoteAndResource({ parentId: folder.id });
+		await lockNote(note.id);
+		await NoteLockResource.update(note.id);
+		const plainNote = await Note.save({ title: 'plain', body: Resource.markdownTag(resource), parent_id: folder.id });
+
+		const result = await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Markdown, sourceNoteIds: [plainNote.id], ...options });
+
+		expect(result.warnings).toEqual(warnings);
+		expect(await fs.pathExists(`${exportDir()}/_resources`) ? await fs.readdir(`${exportDir()}/_resources`) : []).toEqual([]);
+	});
+
 	it('should re-encrypt the locked attachments of an import for this profile', async () => {
 		await setUpUnlockedSession('old password');
 		const folder = await Folder.save({ title: 'folder' });

@@ -550,7 +550,9 @@ export default class InteropService {
 						let resourcePath = Resource.fullPath(item);
 						// Backups keep the encrypted file. Other formats need the plain one, which needs the key.
 						if (noteLockEnabled && item.is_locked && !keepsLockedNotes) {
-							if (!noteLockKey) {
+							// Like the locked notes above.
+							if (options.skipLockedNotes) continue;
+							if (!options.decryptLockedNotes || !noteLockKey) {
 								lockedResourcesSkipped++;
 								continue;
 							}
