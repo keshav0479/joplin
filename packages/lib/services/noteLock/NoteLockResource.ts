@@ -75,6 +75,7 @@ const replaceFile = async (srcPath: string, destPath: string) => {
 // The file is written first and the row after, so an interrupted run leaves an encrypted file
 // with is_locked = 0, which the header check picks up on the next run.
 const saveLockState = async (resource: ResourceEntity, isLocked: boolean, transform: (srcPath: string, destPath: string)=> Promise<unknown>) => {
+	if (isLocked) await NoteLockResource.beforeLock(resource.id);
 	const path = Resource.fullPath(resource);
 	if (await fileHasNoteLockHeader(path) !== isLocked) {
 		const tempPath = `${path}.tmp`;
@@ -131,6 +132,10 @@ export default class NoteLockResource {
 
 	// Set by each app to its store's dispatch, for the banner.
 	public static dispatch: Dispatch = (action => action) as Dispatch;
+
+	// Set by the desktop app's attachment edit watcher: an attachment open in an external app would have its plain edits
+	// saved back over the locked file, so it stops watching it first, saving its pending edits while it is still plain.
+	public static beforeLock: (resourceId: string)=> Promise<void> = async () => {};
 
 	// One run at a time, so two notes sharing an attachment never write its file together.
 	private static mutex_ = new Mutex();

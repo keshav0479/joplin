@@ -10,6 +10,7 @@ import { EventEmitter } from 'events';
 import * as chokidar from 'chokidar';
 import isNoteLockEnabled from '../noteLock/isNoteLockEnabled';
 import NoteLockResourceCache from '../noteLock/NoteLockResourceCache';
+import NoteLockResource from '../noteLock/NoteLockResource';
 
 type WindowId = string;
 
@@ -60,6 +61,9 @@ export default class ResourceEditWatcher {
 		this.dispatch = dispatch;
 		this.openItem_ = openItem;
 		this.getActiveWindowId_ = getWindowId;
+		NoteLockResource.beforeLock = async resourceId => {
+			if (this.isWatched(resourceId)) await this.stopWatching(resourceId);
+		};
 	}
 
 	public static instance() {
@@ -365,6 +369,10 @@ export default class ResourceEditWatcher {
 			type: 'RESOURCE_EDIT_WATCHER_CLEAR',
 			windowId: sourceWindow,
 		});
+	}
+
+	public isWatched(resourceId: string) {
+		return !!this.watchedItemByResourceId(resourceId);
 	}
 
 	private watchedItemByResourceId(resourceId: string): WatchedItem {

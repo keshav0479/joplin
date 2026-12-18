@@ -13,6 +13,8 @@ import NoteLockKey from './NoteLockKey';
 import NoteLockResource from './NoteLockResource';
 import NoteLockService from './NoteLockService';
 import NoteLockSession from './NoteLockSession';
+import ResourceEditWatcher from '../ResourceEditWatcher';
+import Logger from '@joplin/utils/Logger';
 
 // Resolves with the banner actions once the background run that the next save starts is done.
 const backgroundRun = () => new Promise<unknown[]>(resolve => {
@@ -59,6 +61,19 @@ describe('NoteLockResource', () => {
 		Setting.setValue('featureFlag.noteLock', true);
 		await NoteLockKey.instance().create('123456');
 		await NoteLockSession.instance().unlock('123456');
+	});
+
+	it('should stop editing an attachment in an external app once it gets locked, so a plain copy is never saved back', async () => {
+		const { resource } = await noteWithAttachment();
+		const dispatch = jest.fn();
+		ResourceEditWatcher.instance().initialize(new Logger(), dispatch, jest.fn(), () => 'main');
+		await ResourceEditWatcher.instance().openAndWatch(resource.id);
+		expect(ResourceEditWatcher.instance().isWatched(resource.id)).toBe(true);
+
+		await NoteLockResource.setLockState(resource.id, true);
+
+		expect(ResourceEditWatcher.instance().isWatched(resource.id)).toBe(false);
+		expect(dispatch).toHaveBeenLastCalledWith({ type: 'RESOURCE_EDIT_WATCHER_REMOVE', id: resource.id });
 	});
 
 	it('should encrypt the attachment file when the note is locked and decrypt it when the lock is removed', async () => {

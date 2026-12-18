@@ -65,7 +65,11 @@ export async function openItemById(itemId: string, dispatch: Dispatch, hash = ''
 		}
 
 		try {
-			if ((isNoteLockEnabled() && resource.is_locked) || itemIsReadOnlySync(ModelType.Resource, ItemChange.SOURCE_UNSPECIFIED, resource as ItemSlice, Setting.value('sync.userId'), BaseItem.syncShareCache)) {
+			// Edits to a locked attachment could only be saved back as a plain file, so it is never watched.
+			if (isNoteLockEnabled() && resource.is_locked) {
+				if (await shim.showMessageBox(_('This attachment is locked, so it will be opened read-only and changes made to it will not be saved. Do you want to continue?'), { buttons: [_('Yes'), _('No')], type: MessageBoxType.Confirm, cancelId: 1 }) !== 0) return;
+				await ResourceEditWatcher.instance().openAsReadOnly(resource.id);
+			} else if (itemIsReadOnlySync(ModelType.Resource, ItemChange.SOURCE_UNSPECIFIED, resource as ItemSlice, Setting.value('sync.userId'), BaseItem.syncShareCache)) {
 				await ResourceEditWatcher.instance().openAsReadOnly(resource.id);
 			} else {
 				await ResourceEditWatcher.instance().openAndWatch(resource.id);
