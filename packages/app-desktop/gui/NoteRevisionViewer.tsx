@@ -31,6 +31,8 @@ import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import NoteLockService from '@joplin/lib/services/noteLock/NoteLockService';
 import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
 import noteLockResourceInfos from '@joplin/lib/services/noteLock/noteLockResourceInfos';
+import { unlockForRevisionAttachment } from '@joplin/lib/services/noteLock/toggleAttachmentLock';
+import noteLockPrompts from '../utils/noteLockPrompts';
 import eventManager, { EventName } from '@joplin/lib/eventManager';
 import NoteLockPanel from './NoteEditor/NoteLockPanel/NoteLockPanel';
 import hasNoteLockKey from './utils/hasNoteLockKey';
@@ -211,6 +213,8 @@ const NoteRevisionViewerComponent: React.FC<Props> = ({ themeId, noteId, onBack,
 			if (msg.indexOf('checkboxclick:') === 0) {
 				// Revision previews are read-only. Ignore checkbox toggle IPC messages so they
 				// don't fall through to URL handling (`checkboxclick:` looks like a protocol).
+			} else if (isNoteLockEnabled() && msg.startsWith('noteLockToggle:')) {
+				await unlockForRevisionAttachment(msg.substring('noteLockToggle:'.length), noteLockPrompts(dispatch));
 			} else if (msg.indexOf('joplin://') === 0) {
 				throw new Error(_('Unsupported link or message: %s', msg));
 			} else if (urlUtils.urlProtocol(msg)) {
@@ -224,7 +228,7 @@ const NoteRevisionViewerComponent: React.FC<Props> = ({ themeId, noteId, onBack,
 			console.warn(error);
 			bridge().showErrorMessageBox(error.message);
 		}
-	}, []);
+	}, [dispatch]);
 
 	const theme = themeStyle(themeId);
 

@@ -377,6 +377,7 @@ const NoteRevisionViewer: React.FC<Props> = props => {
 				initialScrollPercent={initialScroll}
 				onScroll={onScroll}
 				noteHash={''}
+				isRevision={true}
 			/>
 		}
 	</View>;

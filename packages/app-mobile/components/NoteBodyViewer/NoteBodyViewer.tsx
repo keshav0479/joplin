@@ -17,7 +17,7 @@ import NavService from '@joplin/lib/services/NavService';
 import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import NoteLockSession from '@joplin/lib/services/noteLock/NoteLockSession';
 import { NoteLockPrompts, unlockNoteLockSession } from '@joplin/lib/services/noteLock/noteLockPrompts';
-import toggleAttachmentLock from '@joplin/lib/services/noteLock/toggleAttachmentLock';
+import toggleAttachmentLock, { unlockForRevisionAttachment } from '@joplin/lib/services/noteLock/toggleAttachmentLock';
 import { parseResourceUrl } from '@joplin/lib/urlUtils';
 import { DialogContext } from '../DialogManager';
 import { AppState } from '../../utils/types';
@@ -46,6 +46,8 @@ interface Props {
 	onLoadEnd?: ()=> void;
 	pluginStates: PluginStates;
 	showNoteLinkIcon: boolean;
+	// A revision cannot be changed, so its padlocks only unlock the session.
+	isRevision?: boolean;
 }
 
 function NoteBodyViewer(props: Props) {
@@ -59,7 +61,8 @@ function NoteBodyViewer(props: Props) {
 				goToNoteLockSetup: () => void NavService.go('Config', { sectionName: 'noteLock' }),
 			};
 			if (isNoteLockEnabled() && message.startsWith('noteLockToggle:')) {
-				await toggleAttachmentLock(message.substring('noteLockToggle:'.length), noteLockPrompts);
+				const resourceId = message.substring('noteLockToggle:'.length);
+				await (props.isRevision ? unlockForRevisionAttachment : toggleAttachmentLock)(resourceId, noteLockPrompts);
 				return;
 			}
 			// Tapping a locked attachment while the session is locked asks for the password first. An image then shows in
@@ -74,7 +77,7 @@ function NoteBodyViewer(props: Props) {
 		} catch (error) {
 			await shim.showErrorDialog(error.message);
 		}
-	}, [dialogs]);
+	}, [dialogs, props.isRevision]);
 
 	const onScroll = props.onScroll;
 

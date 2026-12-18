@@ -50,4 +50,14 @@ export const attachmentLockMismatchMessage = (noteIsLocked: boolean) => {
 		: _('This note is not locked, but some attachments are locked. To view or unlock the attachments which are locked, please switch the editor to view mode');
 };
 
+// A revision cannot be changed, so there the padlock only unlocks the session, to show a locked attachment.
+export const unlockForRevisionAttachment = async (resourceId: string, prompts: NoteLockPrompts) => {
+	if (!isNoteLockEnabled() || NoteLockSession.instance().isUnlocked()) return;
+	try {
+		if ((await Resource.load(resourceId, { fields: ['is_locked'] }))?.is_locked) await unlockNoteLockSession(prompts);
+	} catch (error) {
+		await shim.showErrorDialog(error.message);
+	}
+};
+
 export default toggleAttachmentLock;

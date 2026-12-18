@@ -9,7 +9,7 @@ import NoteLockKey from './NoteLockKey';
 import NoteLockResource from './NoteLockResource';
 import NoteLockService from './NoteLockService';
 import NoteLockSession from './NoteLockSession';
-import toggleAttachmentLock from './toggleAttachmentLock';
+import toggleAttachmentLock, { unlockForRevisionAttachment } from './toggleAttachmentLock';
 
 const password = '123456';
 
@@ -87,5 +87,21 @@ describe('toggleAttachmentLock', () => {
 
 		expect(showErrorDialog).toHaveBeenCalledWith('This attachment could not be unlocked. If it was locked prior to a password reset, the content is no longer recoverable');
 		expect(await isLocked(resource)).toBe(true);
+	});
+
+	test.each([
+		['unlock the session for a locked attachment while the session is locked', true, true, 1],
+		['do nothing for an attachment that is not locked', false, true, 0],
+		['do nothing while the session is unlocked', true, false, 0],
+	])('in a revision, should %s', async (_case, locked, sessionLocked, prompts) => {
+		const resource = await attachment(locked);
+		if (sessionLocked) NoteLockSession.instance().lock();
+		const showMessageBox = jest.spyOn(shim, 'showMessageBox');
+
+		await unlockForRevisionAttachment(resource.id, { promptPassword, goToNoteLockSetup: jest.fn() });
+
+		expect(showMessageBox).not.toHaveBeenCalled();
+		expect(promptPassword).toHaveBeenCalledTimes(prompts);
+		expect(await isLocked(resource)).toBe(locked);
 	});
 });
