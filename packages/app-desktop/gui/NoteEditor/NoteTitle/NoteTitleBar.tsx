@@ -7,6 +7,9 @@ import ConflictTitle from './ConflictTitle';
 import { buildStyle } from '@joplin/lib/theme';
 import time from '@joplin/lib/time';
 import { WindowIdContext } from '../../NewWindowOrIFrame';
+import Button, { ButtonLevel } from '../../Button/Button';
+import bridge from '../../../services/bridge';
+import { attachmentLockMismatchMessage } from '@joplin/lib/services/noteLock/toggleAttachmentLock';
 
 interface Props {
 	themeId: number;
@@ -24,6 +27,10 @@ interface Props {
 	conflictTitle?: string;
 	resolvedTitle?: string;
 	onResolvedTitleChange?: (title: string)=> void;
+
+	// Some attachments are locked differently from the note.
+	noteLockMismatch?: boolean;
+	noteIsLocked?: boolean;
 }
 
 function styles_(props: Props) {
@@ -163,9 +170,18 @@ export default function NoteTitleBar(props: Props) {
 		);
 	}
 
+	const noteLockWarning = props.noteLockMismatch ? (
+		<Button
+			level={ButtonLevel.Tertiary}
+			iconName='fas fa-exclamation-triangle'
+			tooltip={_('Attachments are locked differently from this note')}
+			onClick={() => bridge().showInfoMessageBox(attachmentLockMismatchMessage(props.noteIsLocked))}
+		/>
+	) : null;
+
 	return (
 		<div className='note-title-wrapper'>
-			{titleInput}
+			{noteLockWarning ? <div className='note-title-with-warning'>{noteLockWarning}{titleInput}</div> : titleInput}
 			{infoGroup}
 		</div>
 	);

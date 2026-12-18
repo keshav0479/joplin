@@ -35,6 +35,9 @@ import { BaseScreenComponent } from '../../base-screen';
 import { themeStyle, editorFont } from '../../global-style';
 import shared, { BaseNoteScreenComponent, Props as BaseProps, ScheduleSaveOptions } from '@joplin/lib/components/shared/note-screen-shared';
 import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
+import { attachmentLockMismatchMessage } from '@joplin/lib/services/noteLock/toggleAttachmentLock';
+import type { AttachedResources } from '@joplin/lib/utils/attachedResources';
+import JoplinIconButton from '../../IconButton';
 import NoteLockSession from '@joplin/lib/services/noteLock/NoteLockSession';
 import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
 import NoteLockKey, { DecryptedNoteLockKey } from '@joplin/lib/services/noteLock/NoteLockKey';
@@ -2253,6 +2256,17 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 				style={{ width: 30, height: 30, alignSelf: 'center' }}
 			/>;
 
+		const noteLockMismatch = isNoteLockEnabled() && Object.values(this.state.noteResources as AttachedResources).some(info => info.noteLock?.mismatch);
+		const noteLockWarning = !noteLockMismatch ? null :
+			<JoplinIconButton
+				themeId={this.props.themeId}
+				iconName='ionicon warning-outline'
+				description={_('Attachments are locked differently from this note')}
+				onPress={() => void shim.showMessageBox(attachmentLockMismatchMessage(!!note.is_locked), { buttons: [_('OK')] })}
+				containerStyle={{ alignSelf: 'center', paddingLeft: isTodo ? theme.marginLeft : 0, paddingRight: 6 }}
+				iconStyle={{ color: theme.color, fontSize: 22 }}
+			/>;
+
 		const titleComp = <>
 			<View
 				style={titleContainerStyle}
@@ -2278,6 +2292,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 					updateState={textWrapCalculator_updateState}
 					readOnly={false}
 				/>
+				{noteLockWarning}
 				{isTodo && <Checkbox key={this.state.todoCheckboxKey} style={this.styles().checkbox} checked={!!Number(note.todo_completed)} onChange={this.todoCheckbox_change} />}
 				<TextInput
 					key={this.state.multiline ? 'multiLine' : 'singleLine'}

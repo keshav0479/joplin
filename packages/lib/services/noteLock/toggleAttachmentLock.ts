@@ -38,4 +38,11 @@ const toggleAttachmentLock = async (resourceId: string, prompts: NoteLockPrompts
 	}
 };
 
+// Shown from the warning next to the title, since the padlocks are only in the viewer.
+export const attachmentLockMismatchMessage = (noteIsLocked: boolean) => {
+	return noteIsLocked
+		? _('This note is locked, but not all attachments are locked. To view or lock the attachments which are not locked, please switch the editor to view mode')
+		: _('This note is not locked, but some attachments are locked. To view or unlock the attachments which are locked, please switch the editor to view mode');
+};
+
 export default toggleAttachmentLock;

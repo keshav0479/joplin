@@ -1038,6 +1038,8 @@ function NoteEditorContent(props: NoteEditorProps) {
 					conflictTitle={hasTitleConflict ? conflictTitle : undefined}
 					resolvedTitle={resolvedTitle}
 					onResolvedTitleChange={setResolvedTitle}
+					noteLockMismatch={isNoteLockEnabled() && Object.values(resourceInfos ?? {}).some(info => info.noteLock?.mismatch)}
+					noteIsLocked={!!formNote.is_locked}
 				/>
 				{renderSearchInfo()}
 				<div style={{ display: 'flex', flex: 1, paddingLeft: theme.editorPaddingLeft, maxHeight: '100%', minHeight: '0' }}>
