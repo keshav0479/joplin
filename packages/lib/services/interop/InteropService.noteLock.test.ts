@@ -156,6 +156,53 @@ describe('InteropService.noteLock', () => {
 		expect(fileContentEqual(plainPath, `${supportDir}/photo.jpg`)).toBe(true);
 	});
 
+	it('should leave an attachment that is not locked as it is when importing its locked note for this profile', async () => {
+		await setUpUnlockedSession('old password');
+		const folder = await Folder.save({ title: 'folder' });
+		const { note, resource } = await createNoteAndResource({ parentId: folder.id });
+		await lockNote(note.id);
+		await NoteLockResource.idle();
+		// Also used by a note that is not locked, so its lock was removed.
+		await NoteLockResource.setLockState(resource.id, false);
+		await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Raw });
+
+		await rotateProfileKey('new password');
+
+		const result = await InteropService.instance().import({
+			path: exportDir(),
+			format: 'raw',
+			onNoteLockKey: keyFile => NoteLockKey.instance().decrypt('old password', keyFile),
+		});
+
+		expect(result.warnings).toEqual([]);
+		const imported = (await Resource.all()).find(r => r.id !== resource.id);
+		expect(imported.is_locked).toBe(0);
+		expect(fileContentEqual(Resource.fullPath(imported), `${supportDir}/photo.jpg`)).toBe(true);
+	});
+
+	it('should carry the key with a locked attachment of a note that is not locked, and re-encrypt it on import', async () => {
+		await setUpUnlockedSession('old password');
+		const folder = await Folder.save({ title: 'folder' });
+		const { resource } = await createNoteAndResource({ parentId: folder.id });
+		// Also used by a locked note.
+		await NoteLockResource.setLockState(resource.id, true);
+		await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Raw });
+
+		expect(JSON.parse(await fs.readFile(`${exportDir()}/${noteLockKeyFileName}`, 'utf-8')).id).toBe(NoteLockKey.instance().load().id);
+
+		await rotateProfileKey('new password');
+		const result = await InteropService.instance().import({
+			path: exportDir(),
+			format: 'raw',
+			onNoteLockKey: keyFile => NoteLockKey.instance().decrypt('old password', keyFile),
+		});
+
+		expect(result.warnings).toEqual([]);
+		const imported = (await Resource.all()).find(r => r.id !== resource.id);
+		expect(imported.is_locked).toBe(1);
+		expect((await NoteLockResource.fileHeader(imported)).masterKeyId).toBe(NoteLockKey.instance().load().id);
+	});
+
 	const saveLockedNotes = async (folderId: string, titles: string[]) => {
 		for (const title of titles) {
 			const note = await Note.save({ title, body: `secret ${title}`, parent_id: folderId });

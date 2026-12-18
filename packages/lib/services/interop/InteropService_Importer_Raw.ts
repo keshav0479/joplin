@@ -48,7 +48,6 @@ export default class InteropService_Importer_Raw extends InteropService_Importer
 		let undecryptableNotes = 0;
 		let undecryptableResources = 0;
 		// The notes saved here with the note lock, whose attachments are brought in line once everything is imported.
-		const relockedNoteIds: string[] = [];
 		if (isNoteLockEnabled() && await shim.fsDriver().exists(`${this.sourcePath_}/${noteLockKeyFileName}`)) {
 			const keyFile: MasterKeyEntity = JSON.parse(await shim.fsDriver().readFile(`${this.sourcePath_}/${noteLockKeyFileName}`));
 			const profileKeyId = NoteLockKey.instance().load()?.id;
@@ -195,7 +194,6 @@ export default class InteropService_Importer_Raw extends InteropService_Importer
 				}
 
 				await ItemClass.save(item, { isNew: true, autoTimestamp: false, useNoteLock: useNoteLockSave, noteLockKey: profileNoteLockKey, skipNoteLockResources: true });
-				if (useNoteLockSave) relockedNoteIds.push(item.id);
 			} catch (error) {
 				if (error.code === 'malformedItem') {
 					result.warnings.push(sprintf('Skipped malformed item: %s: %s', stat.path, error.message));
@@ -208,10 +206,6 @@ export default class InteropService_Importer_Raw extends InteropService_Importer
 
 		if (undecryptableNotes) result.warnings.push(`${undecryptableNotes} locked note(s) could not be unlocked with the provided key and were imported unchanged`);
 		if (undecryptableResources) result.warnings.push(`${undecryptableResources} locked attachment(s) could not be unlocked with the provided key and were imported unchanged`);
-
-		let failedResources = 0;
-		for (const noteId of relockedNoteIds) failedResources += await NoteLockResource.update(noteId, profileNoteLockKey);
-		if (failedResources) result.warnings.push(`${failedResources} attachment(s) of the imported locked notes could not be locked`);
 
 		for (let i = 0; i < noteTagsToCreate.length; i++) {
 			const noteTag = noteTagsToCreate[i];
