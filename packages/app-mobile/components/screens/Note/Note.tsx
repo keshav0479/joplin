@@ -835,8 +835,9 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		// changes (e.g. a just-enabled lock state) keep the editor and their pending save.
 		if (isNoteLockEnabled() && prevProps.noteLockSessionUnlocked !== this.props.noteLockSessionUnlocked && this.state.note?.is_locked && !this.isModified()) {
 			void this.reloadNoteAndUpdateRefreshKey(this.props.noteLockSessionUnlocked);
-		} else if (isNoteLockEnabled() && prevProps.noteLockSessionUnlocked !== this.props.noteLockSessionUnlocked && this.state.note?.body) {
-			// Locked attachments of a note that is not locked switch between the placeholder and the decrypted copy.
+		} else if (isNoteLockEnabled() && (prevProps.noteLockSessionUnlocked !== this.props.noteLockSessionUnlocked || lockStateChanged) && this.state.note?.body) {
+			// Locked attachments of a note that is not locked switch between the placeholder and the decrypted copy. The
+			// padlocks also follow the note's own lock, which leaves the attachments other notes share as they are.
 			void (async () => {
 				this.setState({ noteResources: noteLockResourceInfos(await shared.attachedResources(this.state.note.body), !!this.state.note.is_locked) });
 			})();
