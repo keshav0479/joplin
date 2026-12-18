@@ -15,6 +15,8 @@ const toggleAttachmentLock = async (resourceId: string, prompts: NoteLockPrompts
 		const resource = await Resource.load(resourceId, { fields: ['id', 'is_locked'] });
 		if (!resource) return;
 		const removeLock = !!resource.is_locked;
+		// Remove lock chosen while the session is locked already answers the question below.
+		let confirmed = false;
 		if (removeLock && !NoteLockSession.instance().isUnlocked()) {
 			const answer = await shim.showMessageBox(_('This attachment is locked, but its note is not. Would you like to unlock the session to show it, or remove the lock from the attachment?'), {
 				buttons: [_('Unlock'), _('Remove lock'), _('Cancel')],
@@ -25,11 +27,14 @@ const toggleAttachmentLock = async (resourceId: string, prompts: NoteLockPrompts
 				return;
 			}
 			if (answer !== 1) return;
+			confirmed = true;
 		}
-		const question = removeLock
-			? _('This attachment is locked, but its note is not. Would you like to remove the lock from it? This removes the lock from the attachment in all notes that use it.')
-			: _('This attachment is not locked, but its note is. Would you like to lock it? This locks the attachment in all notes that use it.');
-		if (await shim.showMessageBox(question, { buttons: [_('Yes'), _('No')], type: MessageBoxType.Confirm, cancelId: 1 }) !== 0) return;
+		if (!confirmed) {
+			const question = removeLock
+				? _('This attachment is locked, but its note is not. Would you like to remove the lock from it? This removes the lock from the attachment in all notes that use it.')
+				: _('This attachment is not locked, but its note is. Would you like to lock it? This locks the attachment in all notes that use it.');
+			if (await shim.showMessageBox(question, { buttons: [_('Yes'), _('No')], type: MessageBoxType.Confirm, cancelId: 1 }) !== 0) return;
+		}
 		throwIfMigrationNeeded();
 		if (!await unlockNoteLockSession(prompts)) return;
 		await NoteLockResource.setLockState(resourceId, !removeLock);

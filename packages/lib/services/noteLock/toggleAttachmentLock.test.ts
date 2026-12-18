@@ -60,7 +60,7 @@ describe('toggleAttachmentLock', () => {
 
 	test.each([
 		['only unlock the session when Unlock is chosen', [0], true],
-		['remove the lock, after the warning and the password, when Remove lock is chosen', [1, 0], false],
+		['remove the lock, going straight to the password, when Remove lock is chosen', [1], false],
 		['do nothing when Cancel is chosen', [2], true],
 	])('with the session locked, should %s', async (_case, answers, lockedAfter) => {
 		const resource = await attachment(true);
@@ -73,5 +73,19 @@ describe('toggleAttachmentLock', () => {
 		expect(showMessageBox).toHaveBeenCalledTimes(answers.length);
 		expect(promptPassword).toHaveBeenCalledTimes(answers[0] === 2 ? 0 : 1);
 		expect(await isLocked(resource)).toBe(lockedAfter);
+	});
+
+	it('should say an attachment locked before a password reset cannot be unlocked', async () => {
+		const resource = await attachment(true);
+		NoteLockSession.instance().lock();
+		await NoteLockKey.instance().reset('new password');
+		await NoteLockSession.instance().unlock('new password');
+		jest.spyOn(shim, 'showMessageBox').mockResolvedValue(0);
+		const showErrorDialog = jest.spyOn(shim, 'showErrorDialog').mockResolvedValue(undefined);
+
+		await toggleAttachmentLock(resource.id, { promptPassword, goToNoteLockSetup: jest.fn() });
+
+		expect(showErrorDialog).toHaveBeenCalledWith('This attachment could not be unlocked. If it was locked prior to a password reset, the content is no longer recoverable');
+		expect(await isLocked(resource)).toBe(true);
 	});
 });

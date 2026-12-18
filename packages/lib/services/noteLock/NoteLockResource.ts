@@ -5,7 +5,7 @@ import Logger from '@joplin/utils/Logger';
 import Note from '../../models/Note';
 import Resource from '../../models/Resource';
 import shim from '../../shim';
-import { _n } from '../../locale';
+import { _, _n } from '../../locale';
 import { NoteEntity, ResourceEntity, ResourceOcrStatus } from '../database/types';
 import EncryptionService, { isValidHeaderIdentifier } from '../e2ee/EncryptionService';
 import NoteLockService from './NoteLockService';
@@ -159,6 +159,8 @@ export default class NoteLockResource {
 		await this.run_(async () => {
 			const [resource] = await downloadedResources([resourceId], !isLocked);
 			if (!resource) return;
+			// Locked with a key replaced by a password reset.
+			if (!isLocked && (await this.fileHeader(resource)).masterKeyId !== key.id) throw new Error(_('This attachment could not be unlocked. If it was locked prior to a password reset, the content is no longer recoverable'));
 			await NoteLockService.withDecryptedKey(scoped => saveLockState(resource, isLocked, isLocked ? scoped.encryptFile : scoped.decryptFile), key);
 		});
 	}
