@@ -107,6 +107,12 @@ export const noteLockIndicator = (resourceInfo: ResourceInfo, resourceId: string
 	return `<span class="note-lock-indicator" role="button" data-resource-id="${htmlentities(resourceId)}" contenteditable="false" onclick='${htmlentities(js)}'><img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/></span>`;
 };
 
+// An embedded attachment is boxed together with its padlock, which goes below it.
+export const withNoteLockIndicator = (html: string, resourceInfo: ResourceInfo, resourceId: string, postMessageSyntax: string) => {
+	const indicator = noteLockIndicator(resourceInfo, resourceId, postMessageSyntax);
+	return indicator ? `<span class="note-lock-mismatch-group">${html}${indicator}</span>` : html;
+};
+
 export const lockedResourceClickJs = (postMessageSyntax: string, resourceId: string) => {
 	return `${postMessageSyntax}(${JSON.stringify(`joplin://${resourceId}`)}, { resourceId: ${JSON.stringify(resourceId)} }); return false;`;
 };
@@ -213,10 +219,11 @@ export const imageReplacement = function(ResourceModel: OptionsResourceModel, ma
 		// users can add content within the <span>, which breaks the html-to-md conversion.
 		//
 		// Use a <span> and not a <div> to allow the placeholder to appear in <p> elements.
-		return (
+		return withNoteLockIndicator(
 			`<span ${attributesHtml(attrs)} contenteditable="false">`
 				+ `<img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/>`
-			+ `</span>${noteLockIndicator(result, resourceId, postMessageSyntax)}`
+			+ '</span>',
+			result, resourceId, postMessageSyntax,
 		);
 	}
 	const mime = resource.mime ? resource.mime.toLowerCase() : '';

@@ -37,7 +37,7 @@ function plugin(markdownIt: MarkdownIt, ruleOptions: RuleOptions) {
 				destroyEditPopupSyntax: ruleOptions.destroyEditPopupSyntax,
 			}, null);
 
-			return `<img data-from-md ${attributesHtml({ ...r, title: title, alt })} ${js}/>${utils.noteLockIndicator(ruleOptions.resources[id], id, ruleOptions.postMessageSyntax)}`;
+			return utils.withNoteLockIndicator(`<img data-from-md ${attributesHtml({ ...r, title: title, alt })} ${js}/>`, ruleOptions.resources[id], id, ruleOptions.postMessageSyntax);
 		}
 		return defaultRender(tokens, idx, options, env, self);
 	};

@@ -43,10 +43,36 @@ const notLoadedCss = `
 		cursor: pointer;
 	}
 
-	/* An attachment whose note lock does not match its note's. */
-	.note-lock-mismatch {
+	/* An attachment whose note lock does not match its note's, boxed with its padlock and sized to fit them. */
+	.note-lock-mismatch, .note-lock-mismatch-group {
 		outline: 2px dashed #e0a800;
 		outline-offset: 2px;
+	}
+
+	a.note-lock-mismatch, .not-loaded-resource.note-lock-mismatch {
+		display: inline-flex;
+		align-items: center;
+		vertical-align: middle;
+	}
+
+	/* The flex box centres the file icon, so its baseline offset would push it down. */
+	a.note-lock-mismatch .resource-icon {
+		top: 0;
+	}
+
+	.note-lock-mismatch-group {
+		display: inline-flex;
+		flex-direction: column;
+		align-items: flex-start;
+		vertical-align: middle;
+	}
+
+	.note-lock-mismatch-group .note-lock-mismatch {
+		outline: none;
+	}
+
+	.note-lock-mismatch-group .note-lock-indicator {
+		margin: .3em 0 0;
 	}
 
 	/* The padlock next to it, which offers to make the attachment match its note. */
@@ -58,6 +84,7 @@ const notLoadedCss = `
 	}
 
 	.note-lock-indicator img {
+		display: block;
 		width: 1.15em;
 		height: 1.15em;
 		background: white;
