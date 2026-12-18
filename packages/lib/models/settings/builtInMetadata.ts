@@ -2394,8 +2394,13 @@ const builtInMetadata = (Setting: typeof SettingType) => {
 		'featureFlag.noteLock': {
 			value: false,
 			type: SettingItemType.Bool,
-			public: false,
+			section: 'general',
+			public: true,
+			label: () => _('Enable note lock'),
+			description: () => _('Enable locking individual notes with on-device encryption, using a shared note lock password'),
 			storage: SettingStorage.File,
+			isGlobal: false,
+			advanced: true,
 		},
 
 		'sync.autoMergeConflicts': {
