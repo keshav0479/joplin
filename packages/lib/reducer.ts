@@ -98,6 +98,7 @@ export interface NoteLockMigrationStatus {
 	failedResources?: number;
 	skipped: number;
 	awaitingDecryption: number;
+	awaitingDownload?: number;
 	failedRevisions: number;
 	// A re-encryption with the same key rather than a migration to the synced key.
 	reencrypt: boolean;

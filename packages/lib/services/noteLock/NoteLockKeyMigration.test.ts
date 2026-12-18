@@ -97,6 +97,27 @@ describe('NoteLockKeyMigration', () => {
 		expect(fileContentEqual(plainPath, `${supportDir}/photo.jpg`)).toBe(true);
 	});
 
+	it('should move a migrated attachment one millisecond later, so it and its file sync', async () => {
+		const resource = await lockedAttachment();
+		const before = await Resource.load(resource.id);
+
+		await migrateLockedNotes(localPassword, targetPassword);
+
+		const after = await Resource.load(resource.id);
+		expect(after.updated_time).toBe(before.updated_time + 1);
+		expect(after.blob_updated_time).toBe(before.updated_time + 1);
+	});
+
+	it('should count a locked attachment that is not downloaded, so the migration does not finish', async () => {
+		const resource = await lockedAttachment();
+		await Resource.setLocalState(resource, { fetch_status: Resource.FETCH_STATUS_IDLE });
+
+		const result = await migrateLockedNotes(localPassword, targetPassword);
+
+		expect(result.awaitingDownload).toBe(1);
+		expect(notMigratedMessage({ running: false, failed: 0, skipped: 0, awaitingDecryption: 0, failedRevisions: 0, reencrypt: false, awaitingDownload: 1 })).toBe('1 locked attachment is not downloaded yet and was not migrated.');
+	});
+
 	it('should re-encrypt the notes locked with the local key and report the rest', async () => {
 		const note1 = await Note.save({ title: 'one', body: 'one', is_locked: 1 }, { useNoteLock: true });
 		const note2 = await Note.save({ title: 'two', body: 'two', is_locked: 1 }, { useNoteLock: true });
@@ -109,7 +130,7 @@ describe('NoteLockKeyMigration', () => {
 
 		const result = await withLogLevel(LogLevel.Error, () => migrateLockedNotes(localPassword, targetPassword));
 
-		expect(result).toEqual({ migrated: 2, skipped: 1, failed: 1, failedResources: 0, awaitingDecryption: 0, failedRevisions: 0 });
+		expect(result).toEqual({ migrated: 2, skipped: 1, failed: 1, failedResources: 0, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 0 });
 		expect(await bodyDecryptedWith(note1.id, decryptedTargetKey)).toBe('one');
 		expect(await bodyDecryptedWith(note2.id, decryptedTargetKey)).toBe('two');
 		expect((await Note.load(staleNote.id)).body).toBe(staleNote.body);
@@ -130,7 +151,7 @@ describe('NoteLockKeyMigration', () => {
 		await withLogLevel(LogLevel.Error, () => startNoteLockKeyMigration(localPassword, targetPassword, dispatch, jest.fn(), false));
 
 		const status = dispatch.mock.calls[dispatch.mock.calls.length - 1][0].value;
-		expect(status).toEqual({ running: false, failed: 0, failedResources: 0, skipped: 0, awaitingDecryption: 0, failedRevisions: 1, reencrypt: false });
+		expect(status).toEqual({ running: false, failed: 0, failedResources: 0, skipped: 0, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 1, reencrypt: false });
 		expect(notMigratedMessage(status)).toBe('1 note history version of a locked note could not be migrated.');
 		expect(noteLockKeyConflict()).not.toBeNull();
 		const migratedRevision = await Revision.load(revision.id);
@@ -239,7 +260,7 @@ describe('NoteLockKeyMigration', () => {
 		await migrateLockedNotes(localPassword, targetPassword);
 		const bodiesAfterFirstRun = await storedBodies();
 
-		expect(await migrateLockedNotes(localPassword, targetPassword)).toEqual({ migrated: 0, skipped: 1, failed: 0, failedResources: 0, awaitingDecryption: 0, failedRevisions: 0 });
+		expect(await migrateLockedNotes(localPassword, targetPassword)).toEqual({ migrated: 0, skipped: 1, failed: 0, failedResources: 0, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 0 });
 		expect(await storedBodies()).toEqual(bodiesAfterFirstRun);
 	});
 
@@ -316,14 +337,14 @@ describe('NoteLockKeyMigration', () => {
 		expect(onStarted).toHaveBeenCalledTimes(1);
 		expect(dispatch.mock.calls).toEqual([
 			[{ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: true, failed: 0, skipped: 0, awaitingDecryption: 0, failedRevisions: 0, reencrypt: false } }],
-			[{ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: 1, failedResources: 0, skipped: 0, awaitingDecryption: 0, failedRevisions: 0, reencrypt: false } }],
+			[{ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: 1, failedResources: 0, skipped: 0, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 0, reencrypt: false } }],
 		]);
 		expect(noteLockKeyConflict()).not.toBeNull();
 
 		await Note.delete(corruptNote.id);
 		dispatch.mockClear();
 		await startNoteLockKeyMigration(localPassword, targetPassword, dispatch, onStarted, false);
-		expect(dispatch).toHaveBeenLastCalledWith({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: 0, failedResources: 0, skipped: 0, awaitingDecryption: 0, failedRevisions: 0, reencrypt: false } });
+		expect(dispatch).toHaveBeenLastCalledWith({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: 0, failedResources: 0, skipped: 0, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 0, reencrypt: false } });
 		expect(NoteLockKey.instance().load()).toEqual({ ...targetKey, syncMigrationId: targetSyncMigrationId });
 		expect(await bodyDecryptedWith(note.id, decryptedTargetKey)).toBe('one');
 	});
@@ -397,7 +418,7 @@ describe('NoteLockKeyMigration', () => {
 		const note = await Note.save({ title: 'one', body: 'one', is_locked: 1 }, { useNoteLock: true });
 		await db().exec('UPDATE notes SET user_updated_time = 1000, updated_time = 1000 WHERE id = ?', [note.id]);
 
-		expect(await migrateLockedNotes(localPassword, targetPassword)).toEqual({ migrated: 1, skipped: 0, failed: 0, failedResources: 0, awaitingDecryption: 0, failedRevisions: 0 });
+		expect(await migrateLockedNotes(localPassword, targetPassword)).toEqual({ migrated: 1, skipped: 0, failed: 0, failedResources: 0, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 0 });
 
 		const migrated = await Note.load(note.id);
 		expect(migrated.user_updated_time).toBe(1000);
@@ -413,7 +434,7 @@ describe('NoteLockKeyMigration', () => {
 
 		await startNoteLockKeyMigration(localPassword, targetPassword, dispatch, jest.fn(), false);
 
-		const status = { running: false, failed: 0, failedResources: 0, skipped: 0, awaitingDecryption: 1, failedRevisions: 0, reencrypt: false };
+		const status = { running: false, failed: 0, failedResources: 0, skipped: 0, awaitingDecryption: 1, awaitingDownload: 0, failedRevisions: 0, reencrypt: false };
 		expect(dispatch).toHaveBeenLastCalledWith({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: status });
 		expect(noteLockKeyConflict()).not.toBeNull();
 		expect(notMigratedMessage(status)).toBe('1 locked item is still waiting to be decrypted and was not migrated yet.');
@@ -432,7 +453,7 @@ describe('NoteLockKeyMigration', () => {
 
 		await startNoteLockReencrypt(localPassword, dispatch, jest.fn(), false);
 
-		expect(dispatch).toHaveBeenLastCalledWith({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: 0, failedResources: 0, skipped: 1, awaitingDecryption: 0, failedRevisions: 0, reencrypt: true } });
+		expect(dispatch).toHaveBeenLastCalledWith({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: 0, failedResources: 0, skipped: 1, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 0, reencrypt: true } });
 		expect(await methodOf((await Note.load(oldNote.id)).body)).toBe(EncryptionMethod.StringV1);
 		expect(await bodyDecryptedWith(oldNote.id, decryptedLocalKey)).toBe('old');
 		expect(await methodOf(Revision.applyTextPatch('', (await Revision.load(revision.id)).body_diff))).toBe(EncryptionMethod.StringV1);
@@ -465,6 +486,15 @@ describe('NoteLockKeyMigration', () => {
 		await NoteLockResource.decryptFile(oldResource, plainPath, decryptedLocalKey);
 		expect(fileContentEqual(plainPath, `${supportDir}/photo.jpg`)).toBe(true);
 		expect(await shim.fsDriver().readFile(Resource.fullPath(currentResource))).toBe(currentFile);
+	});
+
+	it('should not start a re-encryption while a locked attachment is not downloaded', async () => {
+		Setting.setValue('noteLock.conflictNoteLockKey', {});
+		const resource = await lockedAttachment();
+		await Resource.setLocalState(resource, { fetch_status: Resource.FETCH_STATUS_IDLE });
+
+		await expect(reencryptLockedNotes(localPassword)).rejects.toThrow('All locked attachments must be downloaded to be able to re-encrypt locked notes.');
+		expect(NoteLockSession.instance().isMigrating()).toBe(false);
 	});
 
 	it('should not start while a sync is running', async () => {

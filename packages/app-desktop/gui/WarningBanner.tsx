@@ -180,7 +180,7 @@ const WarningBanner: React.FC<Props> = props => {
 		msg = renderNotificationMessage(_('Applying note lock changes. Please wait…'));
 	} else if (props.noteLockMigrationStatus?.running) {
 		msg = renderNotificationMessage(_('Re-encrypting your locked notes. Migration is in progress...'));
-	} else if (props.noteLockMigrationStatus?.failed || props.noteLockMigrationStatus?.failedResources || props.noteLockMigrationStatus?.awaitingDecryption || props.noteLockMigrationStatus?.failedRevisions) {
+	} else if (props.noteLockMigrationStatus?.failed || props.noteLockMigrationStatus?.failedResources || props.noteLockMigrationStatus?.awaitingDecryption || props.noteLockMigrationStatus?.awaitingDownload || props.noteLockMigrationStatus?.failedRevisions) {
 		// A re-encryption keeps the key, so the notes it did not reach stay readable and there is nothing to skip.
 		const reencrypt = props.noteLockMigrationStatus.reencrypt;
 		msg = renderNotificationMessage(
