@@ -20,9 +20,14 @@ export default async function(request: Request, id: string = null, link: string 
 	// size: 164394
 
 	// The file of a locked attachment is encrypted, and its lock state follows its notes, so neither goes through the API.
+	// Reading a locked attachment answers as if it did not exist.
 	if (isNoteLockEnabled()) {
 		const isLocked = id ? !!(await Resource.load(id, { fields: ['is_locked'] }))?.is_locked : false;
-		if (isLocked && ((request.method === RequestMethod.GET && link === 'file') || (request.method === RequestMethod.PUT && request.files.length))) throw new ErrorForbidden('The file of a locked attachment cannot be read or changed through the API');
+		if (isLocked && request.method === RequestMethod.GET) {
+			if (link === 'notes') return collectionToPaginatedResults(ModelType.Note, [], request);
+			throw new ErrorNotFound();
+		}
+		if (isLocked && request.method === RequestMethod.PUT && request.files.length) throw new ErrorForbidden('The file of a locked attachment cannot be read or changed through the API');
 		if (request.method === RequestMethod.POST || request.method === RequestMethod.PUT) {
 			const props = request.bodyJson(readonlyProperties(request.method));
 			if ('is_locked' in props && !!props.is_locked !== isLocked) throw new ErrorForbidden('The lock state of an attachment cannot be changed through the API');
@@ -82,5 +87,5 @@ export default async function(request: Request, id: string = null, link: string 
 		});
 	}
 
-	return defaultAction(BaseModel.TYPE_RESOURCE, request, id, link);
+	return defaultAction(BaseModel.TYPE_RESOURCE, request, id, link, null, isNoteLockEnabled() ? { sql: 'is_locked = 0' } : null);
 }

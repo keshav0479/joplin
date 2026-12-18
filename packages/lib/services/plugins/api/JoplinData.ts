@@ -105,8 +105,8 @@ export default class JoplinData {
 
 	public async resourcePath(resourceId: string): Promise<string> {
 		const item = await Resource.load(resourceId);
-		if (!item) throw new Error(`No such resource: ${resourceId}`);
-		if (isNoteLockEnabled() && item.is_locked) throw new Error(`The file of a locked attachment cannot be read by plugins: ${resourceId}`);
+		// A locked attachment answers as if it did not exist.
+		if (!item || (isNoteLockEnabled() && item.is_locked)) throw new Error(`No such resource: ${resourceId}`);
 		return Resource.fullPath(item);
 	}
 
