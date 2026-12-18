@@ -233,7 +233,7 @@ export default class Resource extends BaseItem {
 		}
 
 		decryptedItem.encryption_blob_encrypted = 0;
-		return super.save(decryptedItem, { autoTimestamp: false });
+		return super.save(decryptedItem, { autoTimestamp: false, changeSource: ItemChange.SOURCE_DECRYPTION });
 	}
 
 	public static override async plaintextUploadRevealsNothingNew() {
@@ -424,10 +424,6 @@ export default class Resource extends BaseItem {
 		`);
 
 		return r ? r.total : 0;
-	}
-
-	public static async hasLockedResources() {
-		return !!(await this.db().selectOne('SELECT 1 FROM resources WHERE is_locked = 1 LIMIT 1'));
 	}
 
 	public static fetchStatusToLabel(status: number) {

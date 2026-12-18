@@ -58,7 +58,7 @@ import { RefObject, useContext } from 'react';
 import { getNoteCallbackUrl } from '@joplin/lib/callbackUrlUtils';
 import { AppState } from '../../../utils/types';
 import restoreItems from '@joplin/lib/services/trash/restoreItems';
-import { getDisplayParentTitle } from '@joplin/lib/services/trash';
+import { getDisplayParentId, getDisplayParentTitle, getTrashFolderId } from '@joplin/lib/services/trash';
 import { PluginHtmlContents, PluginStates, utils as pluginUtils } from '@joplin/lib/services/plugins/reducer';
 import debounce from '../../../utils/debounce';
 import { blur, focus } from '@joplin/lib/utils/focusHandler';
@@ -831,7 +831,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		// Unlocking loads the note the panel was blocking; locking drops its plaintext. Unsaved
 		// changes (e.g. a just-enabled lock state) keep the editor and their pending save.
 		if (isNoteLockEnabled() && prevProps.noteLockSessionUnlocked !== this.props.noteLockSessionUnlocked && this.state.note?.is_locked && !this.isModified()) {
-			void this.reloadNoteAndUpdateRefreshKey();
+			void this.reloadNoteAndUpdateRefreshKey(this.props.noteLockSessionUnlocked);
 		} else if (isNoteLockEnabled() && prevProps.noteLockSessionUnlocked !== this.props.noteLockSessionUnlocked && this.state.note?.body) {
 			// Locked attachments of a note that is not locked switch between the placeholder and the decrypted copy.
 			void (async () => {
@@ -890,9 +890,9 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		});
 	}
 
-	private async reloadNoteAndUpdateRefreshKey() {
+	private async reloadNoteAndUpdateRefreshKey(useDefaultEditorState = false) {
 		try {
-			await shared.reloadNote(this);
+			await shared.reloadNote(this, useDefaultEditorState);
 
 			const refreshKey = this.props.editorNoteReloadTimeRequest;
 			this.refreshKey = refreshKey;
@@ -1029,17 +1029,25 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 			]);
 			return;
 		}
-		if (!NoteLockSession.instance().isUnlocked()) {
-			// Enabling is completed by enableNoteEncryptionUnlockCallback once the panel unlocks.
-			this.setState({ noteLockUnlockPromptVisible: true });
-			return;
-		}
-		void this.setNoteLockState_(true);
+		void this.confirmAndSetNoteLockState_(true);
 	};
 
 	private disableNoteEncryption_onPress = () => {
-		void this.setNoteLockState_(false);
+		void this.confirmAndSetNoteLockState_(false);
 	};
+
+	// Locking deletes the note history, so a tap by accident is confirmed first, also before the unlock panel, whose text
+	// does not say what asked for it.
+	private async confirmAndSetNoteLockState_(enable: boolean) {
+		const question = enable ? _('Are you sure you want to lock this note?') : _('Are you sure you want to remove lock from this note?');
+		if (await shim.showMessageBox(question, { buttons: [_('Yes'), _('No')], cancelId: 1 }) !== 0) return;
+		if (enable && !NoteLockSession.instance().isUnlocked()) {
+			// Enabling is completed by enableNoteEncryptionUnlockCallback once the panel unlocks, without asking again.
+			this.setState({ noteLockUnlockPromptVisible: true });
+			return;
+		}
+		await this.setNoteLockState_(enable);
+	}
 
 	private enableNoteEncryptionUnlockCallback = () => {
 		this.setState({ noteLockUnlockPromptVisible: false });
@@ -1527,9 +1535,11 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		this.props.dispatch({ type: 'SIDE_MENU_OPEN' });
 	}
 
-	private revealInNotebook_onPress() {
-		const folderId = this.state.folder?.id;
-		if (folderId) {
+	private async revealInNotebook_onPress() {
+		const note = this.state.note;
+		const folderId = note.is_conflict && !note.deleted_time ? Folder.conflictFolderId() : getDisplayParentId(note, this.state.folder);
+		const folderExists = folderId && (folderId === Folder.conflictFolderId() || folderId === getTrashFolderId() || await Folder.load(folderId));
+		if (folderExists) {
 			void NavService.go('Notes', { folderId: folderId });
 		} else {
 			void NavService.go('Notes', { smartFilterId: ALL_NOTES_FILTER_ID });
@@ -1853,7 +1863,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 			title: _('Reveal in notebook'),
 			icon: 'material folder-file-outline',
 			onPress: () => {
-				this.revealInNotebook_onPress();
+				void this.revealInNotebook_onPress();
 			},
 		});
 

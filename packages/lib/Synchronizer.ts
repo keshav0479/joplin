@@ -27,7 +27,7 @@ import TaskQueue from './TaskQueue';
 import ItemUploader from './services/synchronizer/ItemUploader';
 import { FileApi, isLocalServer, PaginatedList, RemoteItem, enableEnhancedBasicDeltaAlgorithm } from './file-api';
 import JoplinDatabase from './JoplinDatabase';
-import { parkedNoteLockKeyInUse } from './services/noteLock/NoteLockKeyMigration';
+import { checkNoteLockMigrationNotRunning, parkedNoteLockKeyInUse } from './services/noteLock/NoteLockKeyMigration';
 import NoteLockSession from './services/noteLock/NoteLockSession';
 import { checkIfCanSync, fetchSyncInfo, checkSyncTargetIsValid, getActiveMasterKey, localSyncInfo, mergeSyncInfos, saveLocalSyncInfo, setMasterKeyHasBeenUsed, SyncInfo, syncInfoEquals, uploadSyncInfo, checkNoteLockKeyConflict, checkNoteLockKeyMigrationId, checkNoteLockKeyUnchanged, checkRemoteNoteLockKeyUnchanged, noteLockKeyConflict } from './services/synchronizer/syncInfoUtils';
 import { getMasterPassword, setupAndDisableEncryption, setupAndEnableEncryption } from './services/e2ee/utils';
@@ -549,8 +549,7 @@ export default class Synchronizer {
 				// locked notes meeting a different key, for example after switching the sync target) stops its sync. Revisit if it
 				// gains these.
 				checkNoteLockKeyMigrationId(localSyncInfo(), remoteInfo);
-				// A run rewrites locked notes, so a download meanwhile could be overwritten by it. The run checks the other way round.
-				if (isNoteLockEnabled() && NoteLockSession.instance().isMigrating()) throw new Error(_('This cannot be done while a migration is in progress.'));
+				checkNoteLockMigrationNotRunning();
 
 				let syncTargetIsNew = false;
 
@@ -589,7 +588,7 @@ export default class Synchronizer {
 				// A reset only overwrites the target key it replaced, so a target reset elsewhere since then wins.
 				const resetPropagates = noteLockPasswordReset && (!remoteInfo.noteLockKey || remoteInfo.noteLockKey.id === noteLockKeyIdToReset);
 				const staleReset = noteLockPasswordReset && !resetPropagates;
-				const notesUseParkedKey = await parkedNoteLockKeyInUse();
+				const notesUseParkedKey = parkedNoteLockKeyInUse();
 				const hadParkedKey = !!noteLockKeyConflict();
 				// Read again after the await: a migration may have finished meanwhile. A running one is checked in the same tick
 				// as the conflict, so it cannot start in between.
