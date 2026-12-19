@@ -77,7 +77,12 @@ const notLoadedCss = `
 		margin: 0;
 	}
 
-	.note-lock-mismatch-group .note-lock-indicator {
+	/* The box of a link and its preview, such as a PDF's, takes the width of the note like the preview does. */
+	.note-lock-mismatch-group.-media {
+		display: flex;
+	}
+
+	.note-lock-mismatch-group > .note-lock-indicator {
 		margin: .3em 0 0;
 	}
 
