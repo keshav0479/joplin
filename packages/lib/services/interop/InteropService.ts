@@ -11,7 +11,7 @@ import Note from '../../models/Note';
 import * as ArrayUtils from '../../ArrayUtils';
 import isNoteLockEnabled from '../noteLock/isNoteLockEnabled';
 import NoteLockNote, { NoteLockNoteEntity } from '../noteLock/NoteLockNote';
-import { DecryptedNoteLockKey } from '../noteLock/NoteLockKey';
+import NoteLockKey, { DecryptedNoteLockKey } from '../noteLock/NoteLockKey';
 import NoteLockSession from '../noteLock/NoteLockSession';
 import NoteLockResource from '../noteLock/NoteLockResource';
 import { withBackupImportRunning } from '../noteLock/NoteLockKeyMigration';
@@ -413,7 +413,6 @@ export default class InteropService {
 		// Backups keep locked notes encrypted; other formats export them decrypted only when decryptLockedNotes is set.
 		const keepsLockedNotes = options.format === ExportModuleOutputFormat.Raw || options.format === ExportModuleOutputFormat.Jex;
 		let lockedNotesSkipped = 0;
-		let lockedResourcesSkipped = 0;
 		const decryptedResourcePaths: string[] = [];
 		// Read once, so enabling the feature partway through cannot leave the locked notes queued before it as ciphertext.
 		// Turning it off partway is caught by the gated load in decryptedNoteForExport_.
@@ -552,13 +551,24 @@ export default class InteropService {
 						if (noteLockEnabled && item.is_locked && !keepsLockedNotes) {
 							// Like the locked notes above.
 							if (options.skipLockedNotes) continue;
-							if (!options.decryptLockedNotes || !noteLockKey) {
-								lockedResourcesSkipped++;
+							const title = item.title || item.id;
+							if (!options.decryptLockedNotes) {
+								result.warnings.push(sprintf('The attachment "%s" is locked and was not exported.', title));
+								continue;
+							}
+							const keyId = await NoteLockResource.fileHeader(item).then(header => header.masterKeyId, (): null => null);
+							const cannotDecrypt = sprintf('The attachment "%s" is locked and could not be decrypted, so it was not exported.', title);
+							if (!noteLockKey) {
+								// Unlocking only helps when the attachment uses this profile's key.
+								result.warnings.push(keyId && keyId === NoteLockKey.instance().load()?.id ? sprintf('The attachment "%s" is locked and was not exported. Unlock your notes to export it.', title) : cannotDecrypt);
 								continue;
 							}
 							resourcePath = `${Setting.value('tempDir')}/${Resource.filename(item)}`;
-							await NoteLockResource.decryptFile(item, resourcePath, noteLockKey);
 							decryptedResourcePaths.push(resourcePath);
+							if (keyId !== noteLockKey.id || !await NoteLockResource.decryptFile(item, resourcePath, noteLockKey).then(() => true, () => false)) {
+								result.warnings.push(cannotDecrypt);
+								continue;
+							}
 						}
 						context.resourcePaths[item.id] = resourcePath;
 						exporter.updateContext(context);
@@ -579,7 +589,6 @@ export default class InteropService {
 		options.onProgress?.(ExportProgressState.Closing, null);
 		await exporter.close();
 		for (const path of decryptedResourcePaths) await shim.fsDriver().remove(path);
-		if (lockedResourcesSkipped) result.warnings.push(`${lockedResourcesSkipped} locked attachment(s) could not be unlocked and were not exported`);
 
 		if (lockedNotesSkipped) result.warnings.push(`${lockedNotesSkipped} locked note(s) could not be unlocked and were not exported`);
 

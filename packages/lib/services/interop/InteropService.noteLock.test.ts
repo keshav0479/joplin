@@ -117,24 +117,32 @@ describe('InteropService.noteLock', () => {
 		expect(fileContentEqual(Resource.fullPath(resource), `${supportDir}/photo.jpg`)).toBe(false);
 	});
 
-	it('should skip a locked attachment in an md export when the session is locked', async () => {
+	test.each([
+		['suggest unlocking the notes when the session is locked', true, 'is locked and was not exported. Unlock your notes to export it.'],
+		['say it could not be decrypted when its key is not the profile\'s', false, 'is locked and could not be decrypted, so it was not exported.'],
+	])('should leave out a locked attachment of a note that is not locked and %s', async (_case, sessionLocked, warning) => {
 		await setUpUnlockedSession();
 		const folder = await Folder.save({ title: 'folder' });
 		const { note, resource } = await createNoteAndResource({ parentId: folder.id });
 		await lockNote(note.id);
 		await NoteLockResource.update(note.id);
 		const plainNote = await Note.save({ title: 'plain', body: Resource.markdownTag(resource), parent_id: folder.id });
-		NoteLockSession.instance().lock();
+		if (sessionLocked) {
+			NoteLockSession.instance().lock();
+		} else {
+			await rotateProfileKey('654321');
+		}
 
-		const result = await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Markdown, sourceNoteIds: [plainNote.id] });
+		const result = await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Markdown, sourceNoteIds: [plainNote.id], decryptLockedNotes: true });
 
-		expect(result.warnings).toEqual(['1 locked attachment(s) could not be unlocked and were not exported']);
+		expect(result.warnings).toEqual([`The attachment "${resource.title}" ${warning}`]);
+		expect(await fs.pathExists(`${exportDir()}/_resources`) ? await fs.readdir(`${exportDir()}/_resources`) : []).toEqual([]);
 	});
 
 	test.each([
-		['leave out a locked attachment without a warning when the locked notes are skipped', { skipLockedNotes: true }, []],
-		['not decrypt a locked attachment unless asked to, even with the session unlocked', {}, ['1 locked attachment(s) could not be unlocked and were not exported']],
-	])('should %s, like the locked notes', async (_case, options, warnings) => {
+		['leave out a locked attachment without a warning when the locked notes are skipped', { skipLockedNotes: true }, null],
+		['not decrypt a locked attachment unless asked to, even with the session unlocked', {}, 'is locked and was not exported.'],
+	])('should %s, like the locked notes', async (_case, options, warning) => {
 		await setUpUnlockedSession();
 		const folder = await Folder.save({ title: 'folder' });
 		const { note, resource } = await createNoteAndResource({ parentId: folder.id });
@@ -144,7 +152,7 @@ describe('InteropService.noteLock', () => {
 
 		const result = await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Markdown, sourceNoteIds: [plainNote.id], ...options });
 
-		expect(result.warnings).toEqual(warnings);
+		expect(result.warnings).toEqual(warning ? [`The attachment "${resource.title}" ${warning}`] : []);
 		expect(await fs.pathExists(`${exportDir()}/_resources`) ? await fs.readdir(`${exportDir()}/_resources`) : []).toEqual([]);
 	});
 
