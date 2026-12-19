@@ -63,6 +63,8 @@ export interface SaveOptions {
 	noteLockKey?: DecryptedNoteLockKey;
 	// For callers that update the attachments themselves and wait for it, instead of in the background.
 	skipNoteLockResources?: boolean;
+	// Leaves the note as it was before this save out of the note history, for a save that only re-encrypts it.
+	resetBeforeNoteJson?: boolean;
 
 	changeSource?: number;
 

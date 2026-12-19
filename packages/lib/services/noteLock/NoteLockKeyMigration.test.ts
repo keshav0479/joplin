@@ -5,6 +5,7 @@ import { afterAllCleanUp, db, encryptionService, fileContentEqual, revisionServi
 import Revision from '../../models/Revision';
 import Resource from '../../models/Resource';
 import NoteLockResource from './NoteLockResource';
+import BaseModel from '../../BaseModel';
 import EncryptionService, { EncryptionMethod } from '../e2ee/EncryptionService';
 import { MasterKeyEntity } from '../e2ee/types';
 import { localSyncInfo, noteLockKeyConflict } from '../synchronizer/syncInfoUtils';
@@ -456,13 +457,43 @@ describe('NoteLockKeyMigration', () => {
 		expect(dispatch).toHaveBeenLastCalledWith({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: 0, failedResources: 0, skipped: 1, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 0, reencrypt: true } });
 		expect(await methodOf((await Note.load(oldNote.id)).body)).toBe(EncryptionMethod.StringV1);
 		expect(await bodyDecryptedWith(oldNote.id, decryptedLocalKey)).toBe('old');
-		expect(await methodOf(Revision.applyTextPatch('', (await Revision.load(revision.id)).body_diff))).toBe(EncryptionMethod.StringV1);
+		const revisionBody = Revision.applyTextPatch('', (await Revision.load(revision.id)).body_diff);
+		expect(await methodOf(revisionBody)).toBe(EncryptionMethod.StringV1);
+		expect(await NoteLockService.withDecryptedKey(scoped => scoped.decryptString(revisionBody), decryptedLocalKey)).toBe('old');
 		expect((await Note.load(currentNote.id)).body).toBe(currentBody);
 		expect(NoteLockKey.instance().load().id).toBe(decryptedLocalKey.id);
 		expect(Setting.value('noteLock.parkedKeyUsed')).toBe(false);
 	});
 
+	it('should not let the note history bring back the older encryption method after a re-encryption', async () => {
+		Setting.setValue('noteLock.conflictNoteLockKey', {});
+		const note = await withOlderMethod(() => Note.save({ title: 'old', body: 'old', is_locked: 1 }, { useNoteLock: true }));
+		// Old enough for the history to keep a copy of the note as it was before its next change.
+		await db().exec('UPDATE notes SET updated_time = 1000, user_updated_time = 1000 WHERE id = ?', [note.id]);
+		await revisionService().collectRevisions();
+
+		await reencryptLockedNotes(localPassword);
+		await revisionService().collectRevisions();
+
+		const revisions = await Revision.allByType(BaseModel.TYPE_NOTE, note.id);
+		expect(revisions.length).toBe(1);
+		expect(await methodOf(Revision.applyTextPatch('', revisions[0].body_diff))).toBe(EncryptionMethod.StringV1);
+	});
+
 	it('should not re-encrypt while a note lock key migration is needed', async () => {
+		await expect(reencryptLockedNotes(localPassword)).rejects.toThrow('while a migration is in progress');
+	});
+
+	it('should not re-encrypt when a sync parks a key while the password is checked', async () => {
+		Setting.setValue('noteLock.conflictNoteLockKey', {});
+		const noteLockKey = NoteLockKey.instance();
+		const decrypt = noteLockKey.decrypt.bind(noteLockKey);
+		jest.spyOn(noteLockKey, 'decrypt').mockImplementation(async (password: string) => {
+			const key = await decrypt(password);
+			Setting.setValue('noteLock.conflictNoteLockKey', { noteLockKey: { ...targetKey, syncMigrationId: targetSyncMigrationId } });
+			return key;
+		});
+
 		await expect(reencryptLockedNotes(localPassword)).rejects.toThrow('while a migration is in progress');
 	});
 

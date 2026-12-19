@@ -11,10 +11,13 @@ import DialogTitle from '../DialogTitle';
 import LabelledPasswordInput from '../PasswordInput/LabelledPasswordInput';
 import { startNoteLockReencrypt } from '@joplin/lib/services/noteLock/NoteLockKeyMigration';
 import NoteLockKey from '@joplin/lib/services/noteLock/NoteLockKey';
+import { noteLockPasswordErrorMessage } from '@joplin/lib/components/shared/config/useNoteLockMode';
 
 interface Props {
 	themeId: number;
 	dispatch: Dispatch;
+	// Only set when opened from the settings screen, which the run then leaves.
+	applyPendingSettings?: ()=> Promise<boolean>;
 }
 
 export default function(props: Props) {
@@ -51,17 +54,21 @@ export default function(props: Props) {
 					setReencrypting(false);
 					return;
 				}
+				if (props.applyPendingSettings && !await props.applyPendingSettings()) {
+					setReencrypting(false);
+					return;
+				}
 				// The progress banner shows on the note list, not on the settings screen.
 				await startNoteLockReencrypt(password, props.dispatch, () => {
 					onClose();
 					props.dispatch({ type: 'NAV_BACK' });
 				}, bulkChangeRunning, backupExportRunning);
 			} catch (error) {
-				setErrorMessage(error.name === 'OperationError' ? _('Invalid password') : error.message);
+				setErrorMessage(noteLockPasswordErrorMessage(error, true));
 				setReencrypting(false);
 			}
 		}
-	}, [password, onClose, props.dispatch, bulkChangeRunning, backupExportRunning]);
+	}, [password, onClose, props.dispatch, props.applyPendingSettings, bulkChangeRunning, backupExportRunning]);
 
 	return (
 		<Dialog onCancel={reencrypting ? undefined : onClose} className="note-lock-migration-dialog">
