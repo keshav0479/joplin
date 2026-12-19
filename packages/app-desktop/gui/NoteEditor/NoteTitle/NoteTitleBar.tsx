@@ -172,8 +172,9 @@ export default function NoteTitleBar(props: Props) {
 
 	const noteLockWarning = props.noteLockMismatch ? (
 		<Button
+			className='note-lock-mismatch-button'
 			level={ButtonLevel.Tertiary}
-			iconName='fas fa-exclamation-triangle'
+			iconName='note-lock-mismatch-icon'
 			tooltip={_('Attachments are locked differently from this note')}
 			onClick={() => bridge().showInfoMessageBox(attachmentLockMismatchMessage(props.noteIsLocked))}
 		/>
