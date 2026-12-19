@@ -1,5 +1,6 @@
 import { _ } from '@joplin/lib/locale';
 import Resource from '@joplin/lib/models/Resource';
+import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
 import { ResourceEntity } from '@joplin/lib/services/database/types';
 import shim from '@joplin/lib/shim';
 import { substrWithEllipsis } from '@joplin/lib/string-utils';
@@ -132,7 +133,8 @@ const openWebPreviewWindow = async (file: File, item: ResourceEntity, displayTyp
 const logger = Logger.create('showResource');
 
 const showResource = async (item: ResourceEntity) => {
-	const resourcePath = Resource.fullPath(item);
+	// A locked attachment opens as its decrypted copy.
+	const resourcePath = await NoteLockResourceCache.plainPath(item);
 	logger.info(`Opening resource: ${resourcePath}`);
 
 	if (shim.mobilePlatform() === 'web') {

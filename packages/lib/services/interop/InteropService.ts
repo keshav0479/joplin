@@ -4,14 +4,16 @@ import { _, _n } from '../../locale';
 import BaseItem from '../../models/BaseItem';
 import BaseModel, { ModelType } from '../../BaseModel';
 import Resource from '../../models/Resource';
+import Setting from '../../models/Setting';
 import Folder from '../../models/Folder';
 import NoteTag from '../../models/NoteTag';
 import Note from '../../models/Note';
 import * as ArrayUtils from '../../ArrayUtils';
 import isNoteLockEnabled from '../noteLock/isNoteLockEnabled';
 import NoteLockNote, { NoteLockNoteEntity } from '../noteLock/NoteLockNote';
-import { DecryptedNoteLockKey } from '../noteLock/NoteLockKey';
+import NoteLockKey, { DecryptedNoteLockKey } from '../noteLock/NoteLockKey';
 import NoteLockSession from '../noteLock/NoteLockSession';
+import NoteLockResource from '../noteLock/NoteLockResource';
 import { withBackupImportRunning } from '../noteLock/NoteLockKeyMigration';
 import { NoteEntity } from '../database/types';
 import InteropService_Importer_Jex from './InteropService_Importer_Jex';
@@ -411,9 +413,12 @@ export default class InteropService {
 		// Backups keep locked notes encrypted; other formats export them decrypted only when decryptLockedNotes is set.
 		const keepsLockedNotes = options.format === ExportModuleOutputFormat.Raw || options.format === ExportModuleOutputFormat.Jex;
 		let lockedNotesSkipped = 0;
+		const decryptedResourcePaths: string[] = [];
 		// Read once, so enabling the feature partway through cannot leave the locked notes queued before it as ciphertext.
 		// Turning it off partway is caught by the gated load in decryptedNoteForExport_.
 		const noteLockEnabled = isNoteLockEnabled();
+		// An attachment that is being locked or unlocked would be copied halfway through.
+		if (noteLockEnabled) await NoteLockResource.idle();
 		// Captured at the start, so locking the session partway through does not skip the remaining locked notes.
 		const noteLockKey = NoteLockSession.instance().isUnlocked() ? NoteLockSession.instance().decryptedKey() : null;
 
@@ -541,7 +546,30 @@ export default class InteropService {
 
 				try {
 					if (itemType === BaseModel.TYPE_RESOURCE) {
-						const resourcePath = Resource.fullPath(item);
+						let resourcePath = Resource.fullPath(item);
+						// Backups keep the encrypted file. Other formats need the plain one, which needs the key.
+						if (noteLockEnabled && item.is_locked && !keepsLockedNotes) {
+							// Like the locked notes above.
+							if (options.skipLockedNotes) continue;
+							const title = item.title || item.id;
+							if (!options.decryptLockedNotes) {
+								result.warnings.push(sprintf('The attachment "%s" is locked and was not exported.', title));
+								continue;
+							}
+							const keyId = await NoteLockResource.fileHeader(item).then(header => header.masterKeyId, (): null => null);
+							const cannotDecrypt = sprintf('The attachment "%s" is locked and could not be decrypted, so it was not exported.', title);
+							if (!noteLockKey) {
+								// Unlocking only helps when the attachment uses this profile's key.
+								result.warnings.push(keyId && keyId === NoteLockKey.instance().load()?.id ? sprintf('The attachment "%s" is locked and was not exported. Unlock your notes to export it.', title) : cannotDecrypt);
+								continue;
+							}
+							resourcePath = `${Setting.value('tempDir')}/${Resource.filename(item)}`;
+							decryptedResourcePaths.push(resourcePath);
+							if (keyId !== noteLockKey.id || !await NoteLockResource.decryptFile(item, resourcePath, noteLockKey).then(() => true, () => false)) {
+								result.warnings.push(cannotDecrypt);
+								continue;
+							}
+						}
 						context.resourcePaths[item.id] = resourcePath;
 						exporter.updateContext(context);
 						await exporter.processResource(item, resourcePath);
@@ -560,6 +588,7 @@ export default class InteropService {
 
 		options.onProgress?.(ExportProgressState.Closing, null);
 		await exporter.close();
+		for (const path of decryptedResourcePaths) await shim.fsDriver().remove(path);
 
 		if (lockedNotesSkipped) result.warnings.push(`${lockedNotesSkipped} locked note(s) could not be unlocked and were not exported`);
 

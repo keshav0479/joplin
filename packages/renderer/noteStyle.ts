@@ -37,6 +37,72 @@ const notLoadedCss = `
 		flex-direction: row;
 		align-items: center;
 	}
+
+	/* A locked attachment that cannot be shown until the session is unlocked, which a tap does. */
+	.resource-status-locked {
+		cursor: pointer;
+	}
+
+	/* An attachment whose note lock does not match its note's, boxed with its padlock and sized to fit them. */
+	.note-lock-mismatch, .note-lock-mismatch-group {
+		outline: 2px dashed #e0a800;
+		outline-offset: 2px;
+		/* The layout leaves no room for the dashed line, so boxes on lines next to each other would overlap. */
+		margin-top: 6px;
+		margin-bottom: 6px;
+	}
+
+	a.note-lock-mismatch, .not-loaded-resource.note-lock-mismatch {
+		display: inline-flex;
+		align-items: center;
+		vertical-align: middle;
+	}
+
+	/* The flex box centres the file icon, so its baseline offset would push it down. */
+	a.note-lock-mismatch .resource-icon {
+		top: 0;
+	}
+
+	.note-lock-mismatch-group {
+		display: inline-flex;
+		flex-direction: column;
+		align-items: flex-start;
+		vertical-align: middle;
+		/* Keeps the padlock and its shadow off the dashed line. */
+		padding: 3px;
+	}
+
+	.note-lock-mismatch-group .note-lock-mismatch {
+		outline: none;
+		margin: 0;
+	}
+
+	/* The box of a link and its preview, such as a PDF's, takes the width of the note like the preview does. */
+	.note-lock-mismatch-group.-media {
+		display: flex;
+	}
+
+	.note-lock-mismatch-group > .note-lock-indicator {
+		margin: .3em 0 0;
+	}
+
+	/* The padlock next to it, which offers to make the attachment match its note. */
+	.note-lock-indicator {
+		cursor: pointer;
+		display: inline-block;
+		vertical-align: middle;
+		margin: 0 .3em;
+	}
+
+	.note-lock-indicator img {
+		display: block;
+		width: 1.15em;
+		height: 1.15em;
+		background: white;
+		padding: 2px !important;
+		border-radius: 2px;
+		box-shadow: 0 1px 3px #000000aa;
+	}
 `;
 
 // If we are viewing an HTML note, it means it comes from the web clipper or

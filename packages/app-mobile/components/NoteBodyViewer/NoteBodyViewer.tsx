@@ -1,7 +1,7 @@
 import * as React from 'react';
 
 import useOnMessage, { HandleMessageCallback, OnMarkForDownloadCallback } from './hooks/useOnMessage';
-import { useRef, useCallback } from 'react';
+import { useRef, useCallback, useContext } from 'react';
 import { View, ViewStyle } from 'react-native';
 import ExtendedWebView from '../ExtendedWebView';
 import { WebViewControl } from '../ExtendedWebView/types';
@@ -12,6 +12,14 @@ import { PluginStates } from '@joplin/lib/services/plugins/reducer';
 import { MarkupLanguage } from '@joplin/renderer';
 import shim from '@joplin/lib/shim';
 import CommandService from '@joplin/lib/services/CommandService';
+import Resource from '@joplin/lib/models/Resource';
+import NavService from '@joplin/lib/services/NavService';
+import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
+import NoteLockSession from '@joplin/lib/services/noteLock/NoteLockSession';
+import { NoteLockPrompts, unlockNoteLockSession } from '@joplin/lib/services/noteLock/noteLockPrompts';
+import toggleAttachmentLock, { unlockForRevisionAttachment } from '@joplin/lib/services/noteLock/toggleAttachmentLock';
+import { parseResourceUrl } from '@joplin/lib/urlUtils';
+import { DialogContext } from '../DialogManager';
 import { AppState } from '../../utils/types';
 import { connect } from 'react-redux';
 import useWebViewSetup from '../../contentScripts/rendererBundle/useWebViewSetup';
@@ -38,18 +46,38 @@ interface Props {
 	onLoadEnd?: ()=> void;
 	pluginStates: PluginStates;
 	showNoteLinkIcon: boolean;
+	// A revision cannot be changed, so its padlocks only unlock the session.
+	isRevision?: boolean;
 }
-
-const onJoplinLinkClick = async (message: string) => {
-	try {
-		await CommandService.instance().execute('openItem', message);
-	} catch (error) {
-		await shim.showErrorDialog(error.message);
-	}
-};
 
 function NoteBodyViewer(props: Props) {
 	const webviewRef = useRef<WebViewControl>(null);
+	const dialogs = useContext(DialogContext);
+
+	const onJoplinLinkClick = useCallback(async (message: string) => {
+		try {
+			const noteLockPrompts: NoteLockPrompts = {
+				promptPassword: label => dialogs.promptForText(label, '', true),
+				goToNoteLockSetup: () => void NavService.go('Config', { sectionName: 'noteLock' }),
+			};
+			if (isNoteLockEnabled() && message.startsWith('noteLockToggle:')) {
+				const resourceId = message.substring('noteLockToggle:'.length);
+				await (props.isRevision ? unlockForRevisionAttachment : toggleAttachmentLock)(resourceId, noteLockPrompts);
+				return;
+			}
+			// Tapping a locked attachment while the session is locked asks for the password first. An image then shows in
+			// the note, so only other files are opened.
+			const resourceId = parseResourceUrl(message)?.itemId;
+			const resource = isNoteLockEnabled() && resourceId && !NoteLockSession.instance().isUnlocked() ? await Resource.load(resourceId, { fields: ['is_locked', 'mime'] }) : null;
+			if (resource?.is_locked) {
+				const unlocked = await unlockNoteLockSession(noteLockPrompts);
+				if (!unlocked || Resource.isSupportedImageMimeType(resource.mime)) return;
+			}
+			await CommandService.instance().execute('openItem', message);
+		} catch (error) {
+			await shim.showErrorDialog(error.message);
+		}
+	}, [dialogs, props.isRevision]);
 
 	const onScroll = props.onScroll;
 

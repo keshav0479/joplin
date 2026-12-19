@@ -25,7 +25,7 @@ function plugin(markdownIt: MarkdownIt, ruleOptions: RuleOptions) {
 
 		if (!link || ruleOptions.linkRenderingType === LinkRenderingType.HrefHandler || ruleOptions.plainResourceRendering) return defaultOutput;
 
-		return [defaultOutput, renderMedia(link, ruleOptions as RenderMediaOptions, linkIndexes)].join('');
+		return [defaultOutput, renderMedia(link, ruleOptions as RenderMediaOptions, linkIndexes), link.noteLockBox ? '</span>' : ''].join('');
 	};
 }
 

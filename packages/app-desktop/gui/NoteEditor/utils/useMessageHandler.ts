@@ -8,6 +8,9 @@ import ResourceFetcher from '@joplin/lib/services/ResourceFetcher';
 import { reg } from '@joplin/lib/registry';
 import bridge from '../../../services/bridge';
 import { resolveContextMenuItemType } from './contextMenuUtils';
+import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
+import toggleAttachmentLock from '@joplin/lib/services/noteLock/toggleAttachmentLock';
+import noteLockPrompts from '../../../utils/noteLockPrompts';
 
 export default function useMessageHandler(
 	scrollWhenReadyRef: RefObject<ScrollOptions|null>,
@@ -71,6 +74,8 @@ export default function useMessageHandler(
 			void CommandService.instance().execute(commandName, ...commandArgs);
 		} else if (msg === 'postMessageService.message') {
 			void PostMessageService.instance().postMessage({ ...arg0, windowId });
+		} else if (isNoteLockEnabled() && msg.startsWith('noteLockToggle:')) {
+			await toggleAttachmentLock(msg.substring('noteLockToggle:'.length), noteLockPrompts(dispatch));
 		} else if (msg === 'openPdfViewer') {
 			await CommandService.instance().execute('openPdfViewer', arg0.resourceId, arg0.pageNo);
 		} else {

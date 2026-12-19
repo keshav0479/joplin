@@ -17,3 +17,35 @@
 		padding-right: var(--joplin-editor-padding-left);
 	}
 }
+
+.note-title-with-warning {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	flex: 1;
+	width: 100%;
+}
+
+// Shows like a toolbar button, with the border only on keyboard focus. The extra class outranks the button's own style,
+// which still sets the hover and pressed backgrounds.
+.note-title-wrapper .note-title-with-warning > .note-lock-mismatch-button {
+	border-color: transparent;
+
+	&:not(:hover):not(:active) {
+		background-color: transparent;
+	}
+
+	&:focus-visible {
+		border-color: var(--joplin-focus-outline-color);
+		outline: none;
+	}
+}
+
+.note-lock-mismatch-icon {
+	display: inline-block;
+	width: 16px;
+	height: 16px;
+	background-color: currentColor;
+	mask: url('vendor/lib/images/warning-outline.svg') center / contain no-repeat;
+	-webkit-mask: url('vendor/lib/images/warning-outline.svg') center / contain no-repeat;
+}

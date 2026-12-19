@@ -1,6 +1,8 @@
 import Resource from '@joplin/lib/models/Resource';
 import { ResourceEntity } from '@joplin/lib/services/database/types';
 import shim from '@joplin/lib/shim';
+import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
+import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import uuid from '@joplin/lib/uuid';
 
 // when refactoring this name, make sure to refactor the `SharePackage.java` (in android) as well
@@ -41,10 +43,11 @@ export const makeIsolatedShareCacheDirectory = async (fromLockedNote = false) =>
 export async function copyToCache(resource: ResourceEntity): Promise<string> {
 	const filename = Resource.friendlySafeFilename(resource);
 
-	const targetDir = await makeShareCacheDirectory();
+	// The copy of a locked attachment is decrypted, so it goes where relocking the session removes it.
+	const targetDir = isNoteLockEnabled() && resource.is_locked ? await makeIsolatedShareCacheDirectory(true) : await makeShareCacheDirectory();
 	const targetFile = `${targetDir}/${filename}`;
 
-	await shim.fsDriver().copy(Resource.fullPath(resource), targetFile);
+	await shim.fsDriver().copy(await NoteLockResourceCache.plainPath(resource), targetFile);
 
 	return targetFile;
 }

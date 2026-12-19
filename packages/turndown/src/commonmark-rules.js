@@ -221,6 +221,15 @@ rules.ignoreMathDisplay = {
   replacement: () => '',
 };
 
+// The note lock padlock is only shown by the viewer, so it is not part of the note.
+rules.noteLockIndicator = {
+  filter: function (node) {
+    return node.classList && node.classList.contains('note-lock-indicator');
+  },
+
+  replacement: () => '',
+};
+
 // ==============================
 // END Joplin format support
 // ==============================

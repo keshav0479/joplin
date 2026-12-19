@@ -167,6 +167,21 @@ describe('MdToHtml', () => {
 		}
 	}));
 
+	it('should box a PDF link with its preview when the attachment is locked differently from the note', async () => {
+		const resourceId = 'f6afba55bdf74568ac94f8d1e3578d2c';
+		const mdToHtml = newTestMdToHtml();
+		const render = async (mismatch: boolean) => (await mdToHtml.render(`[a.pdf](:/${resourceId})`, null, {
+			bodyOnly: true,
+			pdfViewerEnabled: true,
+			resources: { [resourceId]: { item: { id: resourceId, mime: 'application/pdf', file_extension: 'pdf' }, localState: { fetch_status: 2 }, noteLock: { mismatch } } },
+		})).html.trim();
+
+		const boxed = await render(true);
+		expect(boxed.startsWith('<span class="note-lock-mismatch-group -media"><a ')).toBe(true);
+		expect(boxed.endsWith('class="media-player media-pdf" type="application/pdf"></object></span>')).toBe(true);
+		expect(await render(false)).not.toContain('note-lock-mismatch-group');
+	});
+
 	it('should render an empty string', (async () => {
 		const mdToHtml = newTestMdToHtml();
 		const result = await mdToHtml.render('', null, { splitted: true });

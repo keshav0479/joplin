@@ -8,7 +8,8 @@ import NoteLockKey, { noteLockKeyFileName, syncedNoteLockKeyFileName } from '../
 import NoteLockService from '../noteLock/NoteLockService';
 import NoteLockSession from '../noteLock/NoteLockSession';
 import Resource from '../../models/Resource';
-import { createNoteAndResource, encryptionService, exportDir, setupDatabaseAndSynchronizer, switchClient } from '../../testing/test-utils';
+import { createNoteAndResource, encryptionService, exportDir, fileContentEqual, setupDatabaseAndSynchronizer, supportDir, switchClient } from '../../testing/test-utils';
+import NoteLockResource from '../noteLock/NoteLockResource';
 import shim from '../../shim';
 import * as fs from 'fs-extra';
 import BaseModel from '../../BaseModel';
@@ -97,6 +98,134 @@ describe('InteropService.noteLock', () => {
 		expect(result.warnings).toEqual([]);
 		// The database row stays encrypted, only the exported copy is decrypted.
 		expect((await Note.load(note.id)).body).not.toContain('secret');
+	});
+
+	it('should md export the plain file of a locked attachment and leave the stored one encrypted', async () => {
+		await setUpUnlockedSession();
+		const folder = await Folder.save({ title: 'folder' });
+		const { note, resource } = await createNoteAndResource({ parentId: folder.id });
+		await lockNote(note.id);
+		await NoteLockResource.update(note.id);
+		expect((await Resource.load(resource.id)).is_locked).toBe(1);
+
+		const result = await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Markdown, decryptLockedNotes: true });
+
+		expect(result.warnings).toEqual([]);
+		const exportedResources = await fs.readdir(`${exportDir()}/_resources`);
+		expect(exportedResources.length).toBe(1);
+		expect(fileContentEqual(`${exportDir()}/_resources/${exportedResources[0]}`, `${supportDir}/photo.jpg`)).toBe(true);
+		expect(fileContentEqual(Resource.fullPath(resource), `${supportDir}/photo.jpg`)).toBe(false);
+	});
+
+	test.each([
+		['suggest unlocking the notes when the session is locked', true, 'is locked and was not exported. Unlock your notes to export it.'],
+		['say it could not be decrypted when its key is not the profile\'s', false, 'is locked and could not be decrypted, so it was not exported.'],
+	])('should leave out a locked attachment of a note that is not locked and %s', async (_case, sessionLocked, warning) => {
+		await setUpUnlockedSession();
+		const folder = await Folder.save({ title: 'folder' });
+		const { note, resource } = await createNoteAndResource({ parentId: folder.id });
+		await lockNote(note.id);
+		await NoteLockResource.update(note.id);
+		const plainNote = await Note.save({ title: 'plain', body: Resource.markdownTag(resource), parent_id: folder.id });
+		if (sessionLocked) {
+			NoteLockSession.instance().lock();
+		} else {
+			await rotateProfileKey('654321');
+		}
+
+		const result = await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Markdown, sourceNoteIds: [plainNote.id], decryptLockedNotes: true });
+
+		expect(result.warnings).toEqual([`The attachment "${resource.title}" ${warning}`]);
+		expect(await fs.pathExists(`${exportDir()}/_resources`) ? await fs.readdir(`${exportDir()}/_resources`) : []).toEqual([]);
+	});
+
+	test.each([
+		['leave out a locked attachment without a warning when the locked notes are skipped', { skipLockedNotes: true }, null],
+		['not decrypt a locked attachment unless asked to, even with the session unlocked', {}, 'is locked and was not exported.'],
+	])('should %s, like the locked notes', async (_case, options, warning) => {
+		await setUpUnlockedSession();
+		const folder = await Folder.save({ title: 'folder' });
+		const { note, resource } = await createNoteAndResource({ parentId: folder.id });
+		await lockNote(note.id);
+		await NoteLockResource.update(note.id);
+		const plainNote = await Note.save({ title: 'plain', body: Resource.markdownTag(resource), parent_id: folder.id });
+
+		const result = await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Markdown, sourceNoteIds: [plainNote.id], ...options });
+
+		expect(result.warnings).toEqual(warning ? [`The attachment "${resource.title}" ${warning}`] : []);
+		expect(await fs.pathExists(`${exportDir()}/_resources`) ? await fs.readdir(`${exportDir()}/_resources`) : []).toEqual([]);
+	});
+
+	it('should re-encrypt the locked attachments of an import for this profile', async () => {
+		await setUpUnlockedSession('old password');
+		const folder = await Folder.save({ title: 'folder' });
+		const { note, resource } = await createNoteAndResource({ parentId: folder.id });
+		await lockNote(note.id);
+		await NoteLockResource.update(note.id);
+		await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Raw });
+
+		await rotateProfileKey('new password');
+
+		const result = await InteropService.instance().import({
+			path: exportDir(),
+			format: 'raw',
+			onNoteLockKey: keyFile => NoteLockKey.instance().decrypt('old password', keyFile),
+		});
+
+		expect(result.warnings).toEqual([]);
+		const imported = (await Resource.all()).find(r => r.id !== resource.id);
+		expect(imported.is_locked).toBe(1);
+		expect((await NoteLockResource.fileHeader(imported)).masterKeyId).toBe(NoteLockKey.instance().load().id);
+		const plainPath = `${exportDir()}/check.jpg`;
+		await NoteLockResource.decryptFile(imported, plainPath, NoteLockSession.instance().decryptedKey());
+		expect(fileContentEqual(plainPath, `${supportDir}/photo.jpg`)).toBe(true);
+	});
+
+	it('should leave an attachment that is not locked as it is when importing its locked note for this profile', async () => {
+		await setUpUnlockedSession('old password');
+		const folder = await Folder.save({ title: 'folder' });
+		const { note, resource } = await createNoteAndResource({ parentId: folder.id });
+		await lockNote(note.id);
+		await NoteLockResource.idle();
+		// Also used by a note that is not locked, so its lock was removed.
+		await NoteLockResource.setLockState(resource.id, false);
+		await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Raw });
+
+		await rotateProfileKey('new password');
+
+		const result = await InteropService.instance().import({
+			path: exportDir(),
+			format: 'raw',
+			onNoteLockKey: keyFile => NoteLockKey.instance().decrypt('old password', keyFile),
+		});
+
+		expect(result.warnings).toEqual([]);
+		const imported = (await Resource.all()).find(r => r.id !== resource.id);
+		expect(imported.is_locked).toBe(0);
+		expect(fileContentEqual(Resource.fullPath(imported), `${supportDir}/photo.jpg`)).toBe(true);
+	});
+
+	it('should carry the key with a locked attachment of a note that is not locked, and re-encrypt it on import', async () => {
+		await setUpUnlockedSession('old password');
+		const folder = await Folder.save({ title: 'folder' });
+		const { resource } = await createNoteAndResource({ parentId: folder.id });
+		// Also used by a locked note.
+		await NoteLockResource.setLockState(resource.id, true);
+		await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Raw });
+
+		expect(JSON.parse(await fs.readFile(`${exportDir()}/${noteLockKeyFileName}`, 'utf-8')).id).toBe(NoteLockKey.instance().load().id);
+
+		await rotateProfileKey('new password');
+		const result = await InteropService.instance().import({
+			path: exportDir(),
+			format: 'raw',
+			onNoteLockKey: keyFile => NoteLockKey.instance().decrypt('old password', keyFile),
+		});
+
+		expect(result.warnings).toEqual([]);
+		const imported = (await Resource.all()).find(r => r.id !== resource.id);
+		expect(imported.is_locked).toBe(1);
+		expect((await NoteLockResource.fileHeader(imported)).masterKeyId).toBe(NoteLockKey.instance().load().id);
 	});
 
 	const saveLockedNotes = async (folderId: string, titles: string[]) => {
