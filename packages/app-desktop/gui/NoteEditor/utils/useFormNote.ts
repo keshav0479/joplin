@@ -398,10 +398,12 @@ export default function useFormNote(dependencies: HookDependencies) {
 		}
 	}, [formNote.body, formNote.is_locked]);
 
-	// A locked attachment can only be shown while the session is unlocked.
+	// A locked attachment can only be shown while the session is unlocked. Only on a session change: onResourceChange
+	// changes with every edit, and refreshing then reloads the Rich Text Editor each time.
+	const previousNoteLockSessionUnlocked = usePrevious(noteLockSessionUnlocked, noteLockSessionUnlocked);
 	useEffect(() => {
-		if (isNoteLockEnabled()) void onResourceChange();
-	}, [noteLockSessionUnlocked, onResourceChange]);
+		if (isNoteLockEnabled() && previousNoteLockSessionUnlocked !== noteLockSessionUnlocked) void onResourceChange();
+	}, [previousNoteLockSessionUnlocked, noteLockSessionUnlocked, onResourceChange]);
 
 	useEffect(() => {
 		installResourceChangeHandler(onResourceChange);
