@@ -47,6 +47,9 @@ const notLoadedCss = `
 	.note-lock-mismatch, .note-lock-mismatch-group {
 		outline: 2px dashed #e0a800;
 		outline-offset: 2px;
+		/* The layout leaves no room for the dashed line, so boxes on lines next to each other would overlap. */
+		margin-top: 6px;
+		margin-bottom: 6px;
 	}
 
 	a.note-lock-mismatch, .not-loaded-resource.note-lock-mismatch {
@@ -65,10 +68,13 @@ const notLoadedCss = `
 		flex-direction: column;
 		align-items: flex-start;
 		vertical-align: middle;
+		/* Keeps the padlock and its shadow off the dashed line. */
+		padding: 3px;
 	}
 
 	.note-lock-mismatch-group .note-lock-mismatch {
 		outline: none;
+		margin: 0;
 	}
 
 	.note-lock-mismatch-group .note-lock-indicator {
