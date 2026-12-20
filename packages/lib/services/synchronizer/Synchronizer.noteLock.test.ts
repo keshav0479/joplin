@@ -202,6 +202,23 @@ describe('Synchronizer.noteLock', () => {
 		await expect(synchronizerStart(null, { throwOnError: true })).rejects.toMatchObject({ code: ErrorCode.NoteLockKeyConflict });
 	});
 
+	it('should stop the sync when only locked attachments depend on the local key', async () => {
+		Setting.setValue('featureFlag.noteLock', true);
+		await NoteLockKey.instance().create('111111');
+		await synchronizerStart();
+
+		await switchToClient(2);
+		Setting.setValue('featureFlag.noteLock', true);
+		await NoteLockKey.instance().create('222222');
+		await NoteLockSession.instance().unlock('222222');
+		const note = await shim.attachFileToNote(await Note.save({ title: 'secret' }), `${supportDir}/photo.jpg`);
+		await Note.save({ ...await Note.load(note.id, { useNoteLock: true }), is_locked: 1 }, { useNoteLock: true });
+		await NoteLockResource.idle();
+		await db().exec('DELETE FROM notes WHERE id = ?', [note.id]);
+
+		await expect(synchronizerStart(null, { throwOnError: true })).rejects.toMatchObject({ code: ErrorCode.NoteLockKeyConflict });
+	});
+
 	it('should keep the sync stopped and say how to migrate when note lock is off', async () => {
 		Setting.setValue('featureFlag.noteLock', true);
 		await NoteLockKey.instance().create('111111');

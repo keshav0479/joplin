@@ -426,6 +426,10 @@ export default class Resource extends BaseItem {
 		return r ? r.total : 0;
 	}
 
+	public static async hasLockedResources() {
+		return !!(await this.db().selectOne('SELECT 1 FROM resources WHERE is_locked = 1 LIMIT 1'));
+	}
+
 	public static fetchStatusToLabel(status: number) {
 		if (status === Resource.FETCH_STATUS_IDLE) return _('Not downloaded');
 		if (status === Resource.FETCH_STATUS_STARTED) return _('Downloading');
