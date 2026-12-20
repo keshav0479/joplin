@@ -1,5 +1,6 @@
-import { RuleOptions } from '../../MdToHtml';
+import { Link, LinkRenderingType, RuleOptions } from '../../MdToHtml';
 import linkReplacement from '../linkReplacement';
+import renderMedia, { Options as RenderMediaOptions } from '../renderMedia';
 import * as utils from '../../utils';
 import type * as MarkdownIt from 'markdown-it';
 import type Token = require('markdown-it/lib/token');
@@ -26,14 +27,19 @@ function plugin(markdownIt: MarkdownIt, ruleOptions: RuleOptions) {
 			showNoteLinkIcon: ruleOptions.showNoteLinkIcon,
 		});
 
-		ruleOptions.context.currentLinks.push({
+		const link: Link = {
 			href: href,
 			resource: replacement.resource,
 			resourceReady: replacement.resourceReady,
 			resourceFullPath: replacement.resourceFullPath,
-		});
+		};
+		// An attachment shown with a preview below its link, such as a PDF, gets one box around both, like an embedded image.
+		link.noteLockBox = !!replacement.resource?.id && !!ruleOptions.resources?.[replacement.resource.id]?.noteLock?.mismatch
+			&& ruleOptions.linkRenderingType !== LinkRenderingType.HrefHandler && !ruleOptions.plainResourceRendering
+			&& !!renderMedia(link, ruleOptions as RenderMediaOptions, {});
+		ruleOptions.context.currentLinks.push(link);
 
-		return replacement.html;
+		return link.noteLockBox ? `<span class="note-lock-mismatch-group -media">${replacement.html}` : replacement.html;
 	};
 }
 

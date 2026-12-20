@@ -3,6 +3,7 @@ import Folder from '@joplin/lib/models/Folder';
 import BaseItem from '@joplin/lib/models/BaseItem';
 import Tag from '@joplin/lib/models/Tag';
 import BaseModel from '@joplin/lib/BaseModel';
+import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import Note from '@joplin/lib/models/Note';
 import Resource from '@joplin/lib/models/Resource';
 import Setting from '@joplin/lib/models/Setting';
@@ -710,6 +711,8 @@ class AppGui {
 				const itemId = link.id;
 				const item = await BaseItem.loadItemById(itemId);
 				if (!item) throw new Error(`No item with ID ${itemId}`); // Should be nearly impossible
+				// A locked attachment answers as if it did not exist.
+				if (isNoteLockEnabled() && item.type_ === BaseModel.TYPE_RESOURCE && item.is_locked) throw new Error(`No item with ID ${itemId}`);
 
 				if (item.type_ === BaseModel.TYPE_RESOURCE) {
 					if (item.mime) response.setHeader('Content-Type', item.mime);

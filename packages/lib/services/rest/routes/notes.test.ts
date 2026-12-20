@@ -246,7 +246,7 @@ describe('routes/notes', () => {
 		expect(await api.route(RequestMethod.GET, `notes/${note.id}`, { fields: 'id,body' })).toEqual({ id: note.id, body: lockedNoteBodyPlaceholder, type_: ModelType.Note });
 		expect((await api.route(RequestMethod.GET, `notes/${note.id}`, { fields: 'id,BODY' })).BODY).toBe(lockedNoteBodyPlaceholder);
 		await expect(api.route(RequestMethod.GET, `notes/${note.id}`, { fields: '*' })).rejects.toThrow('Invalid field');
-		await expect(api.route(RequestMethod.GET, `notes/${note.id}/resources`)).rejects.toThrow('locked note');
+		expect((await api.route(RequestMethod.GET, `notes/${note.id}/resources`)).items).toEqual([]);
 
 		const renamed = await api.route(RequestMethod.PUT, `notes/${note.id}`, null, JSON.stringify({ title: 'renamed' }));
 		expect(renamed.title).toBe('renamed');

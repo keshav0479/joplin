@@ -4,6 +4,9 @@ import { _, _n } from '../../locale';
 import type { NoteLockMigrationStatus } from '../../reducer';
 import Note from '../../models/Note';
 import Revision from '../../models/Revision';
+import Resource from '../../models/Resource';
+import { ResourceEntity } from '../database/types';
+import NoteLockResource from './NoteLockResource';
 import RevisionService from '../RevisionService';
 import BaseModel from '../../BaseModel';
 import { ExportModuleOutputFormat } from '../interop/types';
@@ -20,6 +23,52 @@ import { reg } from '../../registry';
 
 const logger = Logger.create('NoteLockKeyMigration');
 
+// Whether an item is already under the target key, and for a re-encryption on the default method, so it is left alone.
+type IsDone = (header: Record<string, string | number>, defaultMethod?: number)=> boolean;
+
+// An attachment with no local state row was created here, so it counts as downloaded, as in Resource.localState.
+const lockedResourceNotDownloaded = async () => {
+	return !!(await Resource.db().selectOne(`
+		SELECT 1 FROM resources r JOIN resource_local_states s ON s.resource_id = r.id
+		WHERE r.is_locked = 1 AND s.fetch_status != ? LIMIT 1
+	`, [Resource.FETCH_STATUS_DONE]));
+};
+
+// The files of locked attachments are encrypted with the local key too, so they move to the target key like the notes, and
+// a re-encryption moves the ones still on an older file encryption method. One under neither key was already unreadable here,
+// so it is left as it is and counted as skipped.
+const migrateLockedResources = async (localKey: DecryptedNoteLockKey, targetKey: DecryptedNoteLockKey, reencrypt: boolean, isDone: IsDone, result: NoteLockKeyMigrationResult) => {
+	const resources: ResourceEntity[] = await Resource.modelSelectAll('SELECT id, mime, file_extension, encryption_blob_encrypted, updated_time FROM resources WHERE is_locked = 1');
+	for (const resource of resources) {
+		try {
+			// A re-encryption does not start while any is not downloaded, so this is one whose download started meanwhile.
+			if ((await Resource.localState(resource)).fetch_status !== Resource.FETCH_STATUS_DONE) {
+				result.awaitingDownload++;
+				continue;
+			}
+			if (resource.encryption_blob_encrypted) {
+				result.awaitingDecryption++;
+				continue;
+			}
+			const header = await NoteLockResource.fileHeader(resource);
+			if (isDone(header, EncryptionService.instance().defaultFileEncryptionMethod())) continue;
+			if (header.masterKeyId !== localKey.id) {
+				result.skipped++;
+				continue;
+			}
+			if (!reencrypt) await markParkedKeyUsed();
+			await NoteLockResource.changeFileKey(resource, localKey, targetKey);
+			// One millisecond later, so it is uploaded and other devices download it. The file moves with it, since the sync
+			// uploads it when blob_updated_time is past the last sync.
+			const updatedTime = resource.updated_time + 1;
+			await Resource.save({ id: resource.id, updated_time: updatedTime, blob_updated_time: updatedTime }, { autoTimestamp: false });
+		} catch (error) {
+			logger.warn(`Could not migrate attachment ${resource.id}:`, error);
+			result.failedResources++;
+		}
+		if (!isNoteLockEnabled()) throw new Error(_('The migration of your locked notes was cancelled because the note lock feature was turned off.'));
+	}
+};
 // JEX or RAW backups running now. Counted, since two can run at once and the first to finish must not clear the flag.
 let backupExportsRunning = 0;
 // JEX or RAW imports running now. One that runs while a migration starts can add notes under the old key after the migration
@@ -45,8 +94,11 @@ export interface NoteLockKeyMigrationResult {
 	// Locked with a key that is neither the local nor the sync target one, so nothing here can read them.
 	skipped: number;
 	failed: number;
+	failedResources: number;
 	// Still encrypted by sync, so their note lock body cannot be read yet. A retry once they are decrypted picks them up.
 	awaitingDecryption: number;
+	// Locked attachments whose file is not downloaded yet. A retry once they are downloaded picks them up.
+	awaitingDownload: number;
 	// Note history of locked notes, counted apart from the notes so a failed history version is not mistaken for a failed note.
 	failedRevisions: number;
 }
@@ -60,11 +112,13 @@ const runMigration = async (localKey: DecryptedNoteLockKey, targetKey: Decrypted
 	if (bulkChangeRunning) throw new Error(_('Please wait until the current note lock change has finished.'));
 	// The backup would hold notes under the new key without the key file for it.
 	if (backupExportRunning || backupExportsRunning) throw new Error(_('Please wait until the current export has finished.'));
+	// The attachments are moved here too, and one that is not downloaded could never be, so the run could not complete.
+	if (reencrypt && await lockedResourceNotDownloaded()) throw new Error(_('All locked attachments must be downloaded to be able to re-encrypt locked notes.'));
 	const encryptionService = EncryptionService.instance();
-	const isDone = (header: Record<string, string | number>) => {
-		return header.masterKeyId === targetKey.id && (!reencrypt || header.encryptionMethod === encryptionService.defaultEncryptionMethod());
+	const isDone: IsDone = (header, defaultMethod = encryptionService.defaultEncryptionMethod()) => {
+		return header.masterKeyId === targetKey.id && (!reencrypt || header.encryptionMethod === defaultMethod);
 	};
-	const result: NoteLockKeyMigrationResult = { migrated: 0, skipped: 0, failed: 0, awaitingDecryption: 0, failedRevisions: 0 };
+	const result: NoteLockKeyMigrationResult = { migrated: 0, skipped: 0, failed: 0, failedResources: 0, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 0 };
 	// A sync download could change a locked note between its load and save below, and the save would overwrite it. Checked
 	// in the same step as setMigrating, so a sync cannot start in between: once migrating, the sync refuses to start.
 	if (reg.syncTarget().isSynchronizing()) throw new Error(_('Please wait until the current synchronisation has finished.'));
@@ -133,6 +187,7 @@ const runMigration = async (localKey: DecryptedNoteLockKey, targetKey: Decrypted
 			}
 			if (!isNoteLockEnabled()) throw new Error(_('The migration of your locked notes was cancelled because the note lock feature was turned off.'));
 		}
+		await migrateLockedResources(localKey, targetKey, reencrypt, isDone, result);
 		try {
 			await RevisionService.instance().resetHistoryState(doneNoteIds);
 		} catch (error) {
@@ -233,8 +288,8 @@ const startInBackground = async (run: (onStarted: ()=> void)=> Promise<NoteLockK
 		return;
 	}
 	// A re-encryption keeps the key, so notes it did not reach stay readable and nothing is left to finish.
-	if (!reencrypt && !result.failed && !result.awaitingDecryption && !result.failedRevisions) finishNoteLockKeyMigration();
-	dispatch({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: result.failed, skipped: result.skipped, awaitingDecryption: result.awaitingDecryption, failedRevisions: result.failedRevisions, reencrypt } });
+	if (!reencrypt && !result.failed && !result.failedResources && !result.awaitingDecryption && !result.awaitingDownload && !result.failedRevisions) finishNoteLockKeyMigration();
+	dispatch({ type: 'NOTE_LOCK_MIGRATION_STATUS_SET', value: { running: false, failed: result.failed, failedResources: result.failedResources, skipped: result.skipped, awaitingDecryption: result.awaitingDecryption, awaitingDownload: result.awaitingDownload, failedRevisions: result.failedRevisions, reencrypt } });
 };
 
 export const startNoteLockKeyMigration = (localPassword: string, targetPassword: string, dispatch: Dispatch, onStarted: ()=> void, bulkChangeRunning: boolean, backupExportRunning = false) => {
@@ -250,7 +305,9 @@ export const notMigratedMessage = (status: NoteLockMigrationStatus) => {
 	const parts = [];
 	if (status.failed) parts.push(_n('%d locked note could not be migrated.', '%d locked notes could not be migrated.', status.failed, status.failed));
 	if (status.failedRevisions) parts.push(_n('%d note history version of a locked note could not be migrated.', '%d note history versions of locked notes could not be migrated.', status.failedRevisions, status.failedRevisions));
+	if (status.failedResources) parts.push(_n('%d locked attachment could not be migrated.', '%d locked attachments could not be migrated.', status.failedResources, status.failedResources));
 	if (status.awaitingDecryption) parts.push(_n('%d locked item is still waiting to be decrypted and was not migrated yet.', '%d locked items are still waiting to be decrypted and were not migrated yet.', status.awaitingDecryption, status.awaitingDecryption));
+	if (status.awaitingDownload) parts.push(_n('%d locked attachment is not downloaded yet and was not migrated.', '%d locked attachments are not downloaded yet and were not migrated.', status.awaitingDownload, status.awaitingDownload));
 	return withSkippedCount(parts.join(' '), status);
 };
 

@@ -583,8 +583,8 @@ export default class Synchronizer {
 				// Checked again with the latest remote info, which may have been fetched again since the first check.
 				checkNoteLockKeyMigrationId(localInfo, remoteInfo);
 
-				// Locked history depends on the local key as much as locked notes, so either needs a migration.
-				const hasLockedItems = await Note.hasLockedNotes() || await Revision.hasLockedRevisions();
+				// Locked history and attachments depend on the local key as much as locked notes, so any of them needs a migration.
+				const hasLockedItems = await Note.hasLockedNotes() || await Revision.hasLockedRevisions() || await Resource.hasLockedResources();
 				// A reset only overwrites the target key it replaced, so a target reset elsewhere since then wins.
 				const resetPropagates = noteLockPasswordReset && (!remoteInfo.noteLockKey || remoteInfo.noteLockKey.id === noteLockKeyIdToReset);
 				const staleReset = noteLockPasswordReset && !resetPropagates;
@@ -1410,6 +1410,9 @@ export default class Synchronizer {
 										logger.warn(`Could not delete unencrypted revisions for locked note ${content.id}`, error);
 									}
 								}
+
+								// The device that locked the attachment only removed its recognised text from its own search index.
+								if (isNoteLockEnabled() && creatingOrUpdatingResource && content.is_locked) await Resource.removeFromSearchIndex(content.id);
 							}
 
 							if (creatingOrUpdatingResource) this.dispatch({ type: 'SYNC_CREATED_OR_UPDATED_RESOURCE', id: content.id });

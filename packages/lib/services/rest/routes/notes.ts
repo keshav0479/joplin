@@ -477,12 +477,13 @@ export default async function(request: Request, id: string = null, link: string 
 		} else if (link && link === 'resources') {
 			const note = await Note.load(id);
 			if (!note) throw new ErrorNotFound();
-			// linkedResourceIds parses the body, which is ciphertext for a locked note.
-			if (isNoteLockEnabled() && NoteLockNote.isLocked(note)) throw new ErrorForbidden('The resources of a locked note cannot be listed through the API');
-			const resourceIds = await Note.linkedResourceIds(note.body);
+			// linkedResourceIds parses the body, which is ciphertext for a locked note, so none can be listed. Locked attachments
+			// are left out, as if they did not exist.
+			const resourceIds = isNoteLockEnabled() && NoteLockNote.isLocked(note) ? [] : await Note.linkedResourceIds(note.body);
 			const output = [];
 			const loadOptions = defaultLoadOptions(request, BaseModel.TYPE_RESOURCE);
 			for (const resourceId of resourceIds) {
+				if (isNoteLockEnabled() && (await Resource.load(resourceId, { fields: ['is_locked'] }))?.is_locked) continue;
 				output.push(await Resource.load(resourceId, loadOptions));
 			}
 			return collectionToPaginatedResults(ModelType.Resource, output, request);

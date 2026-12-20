@@ -95,8 +95,10 @@ export interface StateLastDeletion {
 export interface NoteLockMigrationStatus {
 	running: boolean;
 	failed: number;
+	failedResources?: number;
 	skipped: number;
 	awaitingDecryption: number;
+	awaitingDownload?: number;
 	failedRevisions: number;
 	// A re-encryption with the same key rather than a migration to the synced key.
 	reencrypt: boolean;
@@ -207,6 +209,7 @@ export interface State extends WindowState {
 	hasEncryptedItems: boolean;
 	noteLockSessionUnlocked: boolean;
 	noteLockBulkChangeRunning: boolean;
+	noteLockResourceChangeRunning: boolean;
 	noteLockBackupExportRunning: boolean;
 	noteLockMigrationStatus: NoteLockMigrationStatus|null;
 	needApiAuth: boolean;
@@ -286,6 +289,7 @@ export const defaultState: State = {
 	hasEncryptedItems: false,
 	noteLockSessionUnlocked: false,
 	noteLockBulkChangeRunning: false,
+	noteLockResourceChangeRunning: false,
 	noteLockBackupExportRunning: false,
 	noteLockMigrationStatus: null,
 	needApiAuth: false,
@@ -1615,6 +1619,10 @@ const reducer = produce((draft: Draft<State> = defaultState, action: any) => {
 
 		case 'NOTE_LOCK_BULK_CHANGE_RUNNING_SET':
 			draft.noteLockBulkChangeRunning = action.value;
+			break;
+
+		case 'NOTE_LOCK_RESOURCE_CHANGE_RUNNING_SET':
+			draft.noteLockResourceChangeRunning = action.value;
 			break;
 
 		case 'NOTE_LOCK_BACKUP_EXPORT_RUNNING_SET':

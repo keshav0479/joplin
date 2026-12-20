@@ -69,10 +69,60 @@ export const resourceStatusImage = function(status: string) {
 	return resourceStatusFile(status);
 };
 
+export const lockedImage = function() {
+	// A padlock, drawn like the other status icons.
+	return `
+		<svg width="1152" height="1536" xmlns="http://www.w3.org/2000/svg">
+		    <path d="M320 640h512V448c0-141-115-256-256-256S320 307 320 448v192zm832 96v576c0 53-43 96-96 96H96c-53 0-96-43-96-96V736c0-53 43-96 96-96h32V448C128 202 330 0 576 0s448 202 448 448v192h32c53 0 96 43 96 96z"/>
+		</svg>
+	`;
+};
+
+// The same padlock, open.
+export const unlockedImage = function() {
+	return `
+		<svg width="1664" height="1536" xmlns="http://www.w3.org/2000/svg">
+		    <path d="M1664 448v256c0 35-29 64-64 64h-64c-35 0-64-29-64-64V448c0-141-115-256-256-256S960 307 960 448v192h96c53 0 96 43 96 96v576c0 53-43 96-96 96H96c-53 0-96-43-96-96V736c0-53 43-96 96-96h672V448C768 202 970 0 1216 0s448 202 448 448z"/>
+		</svg>
+	`;
+};
+
+const noteLockToggleJs = (postMessageSyntax: string, resourceId: string) => {
+	return `event.stopPropagation(); ${postMessageSyntax}(${JSON.stringify(`noteLockToggle:${resourceId}`)}); return false;`;
+};
+
+// Tapping a locked attachment asks for the note lock password, or, when its note is not locked, offers to unlock the
+// session or remove the lock from the attachment, so that placeholder is its own padlock.
+export const lockedPlaceholderClickJs = (resourceInfo: ResourceInfo, postMessageSyntax: string, resourceId: string) => {
+	return resourceInfo?.noteLock?.mismatch ? noteLockToggleJs(postMessageSyntax, resourceId) : lockedResourceClickJs(postMessageSyntax, resourceId);
+};
+
+// Shown next to an attachment whose lock does not match its note's. Tapping it offers to make the attachment match.
+export const noteLockIndicator = (resourceInfo: ResourceInfo, resourceId: string, postMessageSyntax: string) => {
+	// A locked placeholder is the padlock itself.
+	if (!resourceInfo?.noteLock?.mismatch || !postMessageSyntax || (resourceInfo.item.is_locked && resourceInfo.noteLock.sessionLocked)) return '';
+	const icon = resourceInfo.item.is_locked ? lockedImage() : unlockedImage();
+	const js = noteLockToggleJs(postMessageSyntax, resourceId);
+	// A span, since it can sit inside the attachment's link, where another link would end it.
+	return `<span class="note-lock-indicator" role="button" data-resource-id="${htmlentities(resourceId)}" contenteditable="false" onclick='${htmlentities(js)}'><img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/></span>`;
+};
+
+// An embedded attachment is boxed together with its padlock, which goes below it.
+export const withNoteLockIndicator = (html: string, resourceInfo: ResourceInfo, resourceId: string, postMessageSyntax: string) => {
+	const indicator = noteLockIndicator(resourceInfo, resourceId, postMessageSyntax);
+	return indicator ? `<span class="note-lock-mismatch-group">${html}${indicator}</span>` : html;
+};
+
+export const lockedResourceClickJs = (postMessageSyntax: string, resourceId: string) => {
+	return `${postMessageSyntax}(${JSON.stringify(`joplin://${resourceId}`)}, { resourceId: ${JSON.stringify(resourceId)} }); return false;`;
+};
+
 export const resourceStatusFile = function(status: string) {
 	if (status === 'notDownloaded') return notDownloadedResource();
 	if (status === 'downloading') return loaderImage();
 	if (status === 'encrypted') return loaderImage();
+	if (status === 'decrypting') return loaderImage();
+	if (status === 'locked') return lockedImage();
 	if (status === 'error') return errorImage();
 
 	throw new Error(`Unknown status: ${status}`);
@@ -83,6 +133,8 @@ export const resourceStatusIndex = function(status: string) {
 	if (status === 'notDownloaded') return 0;
 	if (status === 'downloading') return 1;
 	if (status === 'encrypted') return 2;
+	if (status === 'locked') return 3;
+	if (status === 'decrypting') return 4;
 	if (status === 'ready') return 10;
 
 	throw new Error(`Unknown status: ${status}`);
@@ -93,6 +145,8 @@ export const resourceStatusName = function(index: number) {
 	if (index === 0) return 'notDownloaded';
 	if (index === 1) return 'downloading';
 	if (index === 2) return 'encrypted';
+	if (index === 3) return 'locked';
+	if (index === 4) return 'decrypting';
 	if (index === 10) return 'ready';
 
 	throw new Error(`Unknown index: ${index}`);
@@ -114,6 +168,8 @@ export const resourceStatus = function(ResourceModel: OptionsResourceModel, reso
 		} else if (localState.fetch_status === FetchStatuses.FETCH_STATUS_DONE) {
 			if (resource.encryption_blob_encrypted || resource.encryption_applied) {
 				status = 'encrypted';
+			} else if (resourceInfo.noteLock && resource.is_locked && !resourceInfo.noteLock.path) {
+				status = resourceInfo.noteLock.sessionLocked ? 'locked' : 'decrypting';
 			}
 		}
 	} else {
@@ -129,7 +185,7 @@ type ImageMarkupData = {
 	title: string;
 }|{ src: string; before: string; after: string };
 
-export const imageReplacement = function(ResourceModel: OptionsResourceModel, markup: ImageMarkupData, resources: ResourceInfos, resourceBaseUrl: string, itemIdToUrl: ItemIdToUrlHandler = null) {
+export const imageReplacement = function(ResourceModel: OptionsResourceModel, markup: ImageMarkupData, resources: ResourceInfos, resourceBaseUrl: string, itemIdToUrl: ItemIdToUrlHandler = null, postMessageSyntax: string = null) {
 	if (!ResourceModel || !resources) return null;
 
 	const src = markup.src;
@@ -146,7 +202,7 @@ export const imageReplacement = function(ResourceModel: OptionsResourceModel, ma
 		// Preserve information necessary to restore the original markup when converting
 		// from HTML to markdown.
 		const attrs: Record<string, string> = {
-			class: `not-loaded-resource not-loaded-image-resource resource-status-${status}`,
+			class: `not-loaded-resource not-loaded-image-resource resource-status-${status}${result?.noteLock?.mismatch ? ' note-lock-mismatch' : ''}`,
 			['data-resource-id']: resourceId,
 		};
 		if ('alt' in markup) {
@@ -156,15 +212,18 @@ export const imageReplacement = function(ResourceModel: OptionsResourceModel, ma
 			attrs['data-original-before'] = markup.before;
 			attrs['data-original-after'] = markup.after;
 		}
+		// Opening a locked attachment asks for the note lock password, after which it is shown.
+		if (status === 'locked' && postMessageSyntax) attrs.onclick = lockedPlaceholderClickJs(result, postMessageSyntax, resourceId);
 
 		// contenteditable="false": Improves support for the Rich Text Editor -- without this,
 		// users can add content within the <span>, which breaks the html-to-md conversion.
 		//
 		// Use a <span> and not a <div> to allow the placeholder to appear in <p> elements.
-		return (
+		return withNoteLockIndicator(
 			`<span ${attributesHtml(attrs)} contenteditable="false">`
 				+ `<img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/>`
-			+ '</span>'
+			+ '</span>',
+			result, resourceId, postMessageSyntax,
 		);
 	}
 	const mime = resource.mime ? resource.mime.toLowerCase() : '';
@@ -184,7 +243,7 @@ export const imageReplacement = function(ResourceModel: OptionsResourceModel, ma
 				temp.push('./');
 			}
 
-			temp.push(ResourceModel.filename(resource));
+			temp.push(result.noteLock?.path ?? ResourceModel.filename(resource));
 			temp.push(timestampParameter);
 
 			newSrc = temp.join('');
@@ -195,6 +254,7 @@ export const imageReplacement = function(ResourceModel: OptionsResourceModel, ma
 		return {
 			'data-resource-id': resource.id,
 			src: newSrc,
+			...(result.noteLock?.mismatch ? { class: 'note-lock-mismatch' } : {}),
 		};
 	}
 

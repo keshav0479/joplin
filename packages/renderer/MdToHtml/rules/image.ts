@@ -19,7 +19,7 @@ function plugin(markdownIt: MarkdownIt, ruleOptions: RuleOptions) {
 		if (!Resource.isResourceUrl(src) || ruleOptions.plainResourceRendering) return defaultRender(tokens, idx, options, env, self);
 
 		const alt = token.content;
-		const r = utils.imageReplacement(ruleOptions.ResourceModel, { src, alt, title }, ruleOptions.resources, ruleOptions.resourceBaseUrl, ruleOptions.itemIdToUrl);
+		const r = utils.imageReplacement(ruleOptions.ResourceModel, { src, alt, title }, ruleOptions.resources, ruleOptions.resourceBaseUrl, ruleOptions.itemIdToUrl, ruleOptions.postMessageSyntax);
 		if (typeof r === 'string') return r;
 		if (r) {
 			const id = r['data-resource-id'];
@@ -37,7 +37,7 @@ function plugin(markdownIt: MarkdownIt, ruleOptions: RuleOptions) {
 				destroyEditPopupSyntax: ruleOptions.destroyEditPopupSyntax,
 			}, null);
 
-			return `<img data-from-md ${attributesHtml({ ...r, title: title, alt })} ${js}/>`;
+			return utils.withNoteLockIndicator(`<img data-from-md ${attributesHtml({ ...r, title: title, alt })} ${js}/>`, ruleOptions.resources[id], id, ruleOptions.postMessageSyntax);
 		}
 		return defaultRender(tokens, idx, options, env, self);
 	};

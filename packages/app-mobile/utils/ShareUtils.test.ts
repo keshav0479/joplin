@@ -1,7 +1,9 @@
 import { describe, test, expect } from '@jest/globals';
 import { pathExists } from 'fs-extra';
 import shim from '@joplin/lib/shim';
-import { clearUnlockedSharedFilesCache, makeIsolatedShareCacheDirectory, writeTextToCacheFile } from './ShareUtils';
+import Setting from '@joplin/lib/models/Setting';
+import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
+import { clearUnlockedSharedFilesCache, copyToCache, makeIsolatedShareCacheDirectory, writeTextToCacheFile } from './ShareUtils';
 
 describe('ShareUtils', () => {
 	test('writeTextFileToCache should write given text to a cache file', async () => {
@@ -32,6 +34,25 @@ describe('ShareUtils', () => {
 			expect(await pathExists(`${ordinaryDirectory}/note.html`)).toBe(true);
 		} finally {
 			await shim.fsDriver().remove(ordinaryDirectory);
+		}
+	});
+
+	test('puts the shared copy of a locked attachment where relocking removes it', async () => {
+		Setting.setValue('featureFlag.noteLock', true);
+		const plainFile = `${shim.fsDriver().getCacheDirectoryPath()}/plain-attachment.txt`;
+		await shim.fsDriver().writeFile(plainFile, 'decrypted', 'utf8');
+		const plainPath = jest.spyOn(NoteLockResourceCache, 'plainPath').mockResolvedValue(plainFile);
+		try {
+			const copy = await copyToCache({ id: '0123456789abcdef0123456789abcdef', title: 'attachment.txt', file_extension: 'txt', mime: 'text/plain', is_locked: 1 });
+			expect(copy).toContain('/sharedFiles/unlocked/');
+
+			await clearUnlockedSharedFilesCache();
+
+			expect(await pathExists(copy)).toBe(false);
+		} finally {
+			plainPath.mockRestore();
+			await shim.fsDriver().remove(plainFile);
+			Setting.setValue('featureFlag.noteLock', false);
 		}
 	});
 

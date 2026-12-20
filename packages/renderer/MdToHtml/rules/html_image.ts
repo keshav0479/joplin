@@ -5,9 +5,9 @@ import type * as MarkdownIt from 'markdown-it';
 import type Renderer = require('markdown-it/lib/renderer');
 
 function renderImageHtml(before: string, src: string, after: string, ruleOptions: RuleOptions) {
-	const r = utils.imageReplacement(ruleOptions.ResourceModel, { src, before, after }, ruleOptions.resources, ruleOptions.resourceBaseUrl, ruleOptions.itemIdToUrl);
+	const r = utils.imageReplacement(ruleOptions.ResourceModel, { src, before, after }, ruleOptions.resources, ruleOptions.resourceBaseUrl, ruleOptions.itemIdToUrl, ruleOptions.postMessageSyntax);
 	if (typeof r === 'string') return r;
-	if (r) return `<img ${before} ${attributesHtml(r)} ${after}/>`;
+	if (r) return utils.withNoteLockIndicator(`<img ${before} ${attributesHtml(r)} ${after}/>`, ruleOptions.resources[r['data-resource-id']], r['data-resource-id'], ruleOptions.postMessageSyntax);
 	return `[Image: ${src}]`;
 }
 

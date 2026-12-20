@@ -125,6 +125,8 @@ export interface Link {
 	resource: ResourceEntity | null;
 	resourceReady: boolean;
 	resourceFullPath: string;
+	// Set when link_open opened a box around the link and its preview, for link_close to close after the preview.
+	noteLockBox?: boolean;
 }
 
 interface PluginContext {
