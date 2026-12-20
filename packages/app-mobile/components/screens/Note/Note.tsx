@@ -599,6 +599,9 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		styles.titleContainerTodo = { ...styles.titleContainer };
 		styles.titleContainerTodo.paddingLeft = 0;
 
+		// The warning before the checkbox already has the left padding.
+		styles.checkboxAfterWarning = { ...styles.checkbox, paddingLeft: 0 };
+
 		styles.titleDivider = {
 			flex: 0,
 			height: 0,
@@ -2294,7 +2297,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 					readOnly={false}
 				/>
 				{noteLockWarning}
-				{isTodo && <Checkbox key={this.state.todoCheckboxKey} style={this.styles().checkbox} checked={!!Number(note.todo_completed)} onChange={this.todoCheckbox_change} />}
+				{isTodo && <Checkbox key={this.state.todoCheckboxKey} style={noteLockWarning ? this.styles().checkboxAfterWarning : this.styles().checkbox} checked={!!Number(note.todo_completed)} onChange={this.todoCheckbox_change} />}
 				<TextInput
 					key={this.state.multiline ? 'multiLine' : 'singleLine'}
 					ref={this.titleTextFieldRef}
