@@ -1,6 +1,11 @@
 import Setting from '../../models/Setting';
 import Note from '../../models/Note';
-import { afterAllCleanUp, db, encryptionService, fileApi, loadEncryptionMasterKey, revisionService, setupDatabaseAndSynchronizer, switchClient, synchronizer, synchronizerStart, withLogLevel } from '../../testing/test-utils';
+import Resource from '../../models/Resource';
+import shim from '../../shim';
+import { afterAllCleanUp, db, encryptionService, fileApi, loadEncryptionMasterKey, revisionService, setupDatabaseAndSynchronizer, supportDir, switchClient, synchronizer, synchronizerStart, withLogLevel } from '../../testing/test-utils';
+import { ResourceOcrStatus } from '../database/types';
+import SearchEngine from '../search/SearchEngine';
+import NoteLockResource from '../noteLock/NoteLockResource';
 import EncryptionService, { EncryptionMethod } from '../e2ee/EncryptionService';
 import NoteLockKey from '../noteLock/NoteLockKey';
 import NoteLockSession from '../noteLock/NoteLockSession';
@@ -564,6 +569,34 @@ describe('Synchronizer.noteLock', () => {
 		expect(noteLockKeyConflict()?.noteLockKey.id).toBe(remoteKey.id);
 		const key = await decryptedRemoteKey(remoteKey);
 		expect((await NoteLockNote.decryptBody(await Note.load(note.id), key)).body).toBe('secret body');
+	});
+
+	it('should remove the recognised text of an attachment from search when its lock arrives by sync', async () => {
+		const note = await shim.attachFileToNote(await Note.save({ title: 'note' }), `${supportDir}/photo.jpg`);
+		const resource = (await Resource.all())[0];
+		await Resource.save({ id: resource.id, ocr_status: ResourceOcrStatus.Done, ocr_text: 'secret text' });
+		await synchronizerStart();
+
+		await switchToClient(2);
+		await synchronizerStart();
+		const indexedText = async () => {
+			await SearchEngine.instance().syncTables();
+			return (await db().selectOne('SELECT body FROM items_normalized WHERE item_id = ?', [resource.id]))?.body;
+		};
+		expect(await indexedText()).toBe('secret text');
+
+		await switchToClient(1);
+		Setting.setValue('featureFlag.noteLock', true);
+		await NoteLockKey.instance().create('111111');
+		await NoteLockSession.instance().unlock('111111');
+		await Note.save({ ...await Note.load(note.id, { useNoteLock: true }), is_locked: 1 }, { useNoteLock: true });
+		await NoteLockResource.idle();
+		await synchronizerStart();
+
+		await switchToClient(2);
+		Setting.setValue('featureFlag.noteLock', true);
+		await synchronizerStart();
+		expect(await indexedText()).toBeUndefined();
 	});
 
 });

@@ -1,6 +1,5 @@
 import { Dispatch } from 'redux';
 import { Mutex } from 'async-mutex';
-import { ModelType } from '../../BaseModel';
 import Logger from '@joplin/utils/Logger';
 import Note from '../../models/Note';
 import Resource from '../../models/Resource';
@@ -96,7 +95,7 @@ const saveLockState = async (resource: ResourceEntity, isLocked: boolean, transf
 		...(isLocked ? { ocr_text: '', ocr_details: '', ocr_error: '', ocr_status: ResourceOcrStatus.Todo, share_id: '', is_shared: 0 } : {}),
 	}, { autoTimestamp: false });
 	// Search only re-indexes attachments that have text, so its copy is removed here.
-	if (isLocked) await Resource.db().exec('DELETE FROM items_normalized WHERE item_id = ? AND item_type = ?', [resource.id, ModelType.Resource]);
+	if (isLocked) await Resource.removeFromSearchIndex(resource.id);
 };
 
 // Brings the attachments of a note in line with its lock state. Locking skips the ones an unlocked

@@ -656,6 +656,10 @@ export default class Resource extends BaseItem {
 		}
 	}
 
+	public static async removeFromSearchIndex(resourceId: string) {
+		await this.db().exec('DELETE FROM items_normalized WHERE item_id = ? AND item_type = ?', [resourceId, this.modelType()]);
+	}
+
 	public static async noteResources(options: NoteResourceQueryOptions = {}): Promise<NoteResourceQueryResult> {
 		const limit = options.limit ? Math.max(1, options.limit) : 50;
 		const offset = options.offset ? Math.max(0, options.offset) : 0;

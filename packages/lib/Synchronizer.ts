@@ -1410,6 +1410,9 @@ export default class Synchronizer {
 										logger.warn(`Could not delete unencrypted revisions for locked note ${content.id}`, error);
 									}
 								}
+
+								// The device that locked the attachment only removed its recognised text from its own search index.
+								if (isNoteLockEnabled() && creatingOrUpdatingResource && content.is_locked) await Resource.removeFromSearchIndex(content.id);
 							}
 
 							if (creatingOrUpdatingResource) this.dispatch({ type: 'SYNC_CREATED_OR_UPDATED_RESOURCE', id: content.id });
