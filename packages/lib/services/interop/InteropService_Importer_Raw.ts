@@ -21,6 +21,8 @@ import NoteLockResource from '../noteLock/NoteLockResource';
 import NoteLockSession from '../noteLock/NoteLockSession';
 import NoteLockKey, { DecryptedNoteLockKey, noteLockKeyFileName } from '../noteLock/NoteLockKey';
 
+const importableItemTypes = [BaseModel.TYPE_NOTE, BaseModel.TYPE_FOLDER, BaseModel.TYPE_RESOURCE, BaseModel.TYPE_TAG, BaseModel.TYPE_NOTE_TAG];
+
 export default class InteropService_Importer_Raw extends InteropService_Importer_Base {
 	public async exec(result: ImportExportResult) {
 		const itemIdMap: Record<string, string> = {};
@@ -47,16 +49,15 @@ export default class InteropService_Importer_Raw extends InteropService_Importer
 		let importNoteLockKey: DecryptedNoteLockKey = null;
 		let undecryptableNotes = 0;
 		let undecryptableResources = 0;
-		// The notes saved here with the note lock, whose attachments are brought in line once everything is imported.
-		if (isNoteLockEnabled() && await shim.fsDriver().exists(`${this.sourcePath_}/${noteLockKeyFileName}`)) {
+		if (await shim.fsDriver().exists(`${this.sourcePath_}/${noteLockKeyFileName}`)) {
 			const keyFile: MasterKeyEntity = JSON.parse(await shim.fsDriver().readFile(`${this.sourcePath_}/${noteLockKeyFileName}`));
 			const profileKeyId = NoteLockKey.instance().load()?.id;
 			if (keyFile?.id && this.options_.onNoteLockKey) {
 				importNoteLockKey = await this.options_.onNoteLockKey(keyFile);
-			} else if (keyFile?.id && !profileKeyId) {
+			} else if (isNoteLockEnabled() && keyFile?.id && !profileKeyId) {
 				// Without a handler, as for the CLI, nothing can update the notes.
 				result.warnings.push('The locked notes in this backup cannot be read, because no note lock key has been set up on this profile');
-			} else if (keyFile?.id && keyFile.id !== profileKeyId) {
+			} else if (isNoteLockEnabled() && keyFile?.id && keyFile.id !== profileKeyId) {
 				result.warnings.push('The locked notes in this backup have not been migrated to the current note lock key and will be unreadable');
 			}
 		}
@@ -116,6 +117,12 @@ export default class InteropService_Importer_Raw extends InteropService_Importer
 				let useNoteLockSave = false;
 
 				delete item.type_;
+
+				// Other types, such as master keys or revisions, keep their IDs and would overwrite or attach to existing items
+				if (!importableItemTypes.includes(itemType)) {
+					result.warnings.push(sprintf('Skipped unsupported item: %s', stat.path));
+					continue;
+				}
 
 				if (itemType === BaseModel.TYPE_NOTE) {
 					await setFolderToImportTo(item.parent_id);

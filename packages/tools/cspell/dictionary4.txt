@@ -394,4 +394,7 @@ osslsigncode
 sigin
 globbing
 conin
+sharedterm
+cipherneedle
 conout
+reco

@@ -19,7 +19,7 @@ import isNoteLockEnabled from './isNoteLockEnabled';
 import NoteLockKey, { DecryptedNoteLockKey } from './NoteLockKey';
 import NoteLockSession from './NoteLockSession';
 import NoteLockService from './NoteLockService';
-import { reg } from '../../registry';
+import Synchronizer from '../../Synchronizer';
 
 const logger = Logger.create('NoteLockKeyMigration');
 
@@ -121,12 +121,14 @@ const runMigration = async (localKey: DecryptedNoteLockKey, targetKey: Decrypted
 	const result: NoteLockKeyMigrationResult = { migrated: 0, skipped: 0, failed: 0, failedResources: 0, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 0 };
 	// A sync download could change a locked note between its load and save below, and the save would overwrite it. Checked
 	// in the same step as setMigrating, so a sync cannot start in between: once migrating, the sync refuses to start.
-	if (reg.syncTarget().isSynchronizing()) throw new Error(_('Please wait until the current synchronisation has finished.'));
+	if (Synchronizer.inProgress()) throw new Error(_('Please wait until the current synchronisation has finished.'));
 	if (backupImportsRunning) throw new Error(_('Please wait until the current import has finished.'));
 	NoteLockSession.instance().setMigrating(true);
 	try {
 		onStarted?.();
-		// The note history may still hold one of these as it was under the old key or method, from an earlier run.
+		// The version of a note that is still waiting to go into its history is dropped, not re-encrypted. After a key migration it
+		// could not be read anymore. After a re-encryption it still could, so there it is a trade-off. It is also dropped for these
+		// notes, which are already done, since it may be from before an earlier run.
 		const doneNoteIds: string[] = [];
 		for (const noteId of await Note.lockedNoteIds()) {
 			try {
@@ -263,10 +265,7 @@ export const withBackupImportRunning = async <T>(format: string, run: ()=> Promi
 
 // A run rewrites locked notes, so a sync download meanwhile could be overwritten by it. The run checks the other way round.
 export const checkNoteLockMigrationNotRunning = () => {
-	if (!NoteLockSession.instance().isMigrating()) return;
-	throw new Error(isNoteLockEnabled()
-		? _('Synchronisation is disabled until the migration of your locked notes is finished.')
-		: _('Synchronisation is disabled until the migration of your locked notes is finished. Enable the note lock feature to finish it.'));
+	if (NoteLockSession.instance().isMigrating()) throw new Error(_('Synchronisation is disabled until the migration of your locked notes is finished.'));
 };
 
 // Runs in the background once the passwords are accepted, so the app stays usable, and reports its progress for the

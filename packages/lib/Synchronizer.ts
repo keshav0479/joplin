@@ -93,6 +93,8 @@ export default class Synchronizer {
 
 	public static verboseMode = true;
 	public static partialSyncSteps = ['update_remote', 'delete_remote'];
+	// Across all synchronizers, since one keeps running after its sync target is replaced.
+	private static inProgressCount_ = 0;
 
 	private db_: JoplinDatabase;
 	private api_: FileApi;
@@ -138,6 +140,10 @@ export default class Synchronizer {
 
 	public state() {
 		return this.state_;
+	}
+
+	public static inProgress() {
+		return Synchronizer.inProgressCount_ > 0;
 	}
 
 	public db() {
@@ -445,8 +451,18 @@ export default class Synchronizer {
 			throw error;
 		}
 
-		this.state_ = 'in_progress';
+		checkNoteLockMigrationNotRunning();
 
+		this.state_ = 'in_progress';
+		Synchronizer.inProgressCount_++;
+		try {
+			return await this.start_(options);
+		} finally {
+			Synchronizer.inProgressCount_--;
+		}
+	}
+
+	private async start_(options: SyncStartOptions) {
 		this.onProgress_ = options.onProgress ? options.onProgress : function() {};
 		this.progressReport_ = { errors: [] };
 
@@ -549,7 +565,6 @@ export default class Synchronizer {
 				// locked notes meeting a different key, for example after switching the sync target) stops its sync. Revisit if it
 				// gains these.
 				checkNoteLockKeyMigrationId(localSyncInfo(), remoteInfo);
-				checkNoteLockMigrationNotRunning();
 
 				let syncTargetIsNew = false;
 

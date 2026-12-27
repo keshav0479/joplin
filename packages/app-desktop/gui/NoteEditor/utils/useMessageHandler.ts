@@ -11,6 +11,7 @@ import { resolveContextMenuItemType } from './contextMenuUtils';
 import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import toggleAttachmentLock from '@joplin/lib/services/noteLock/toggleAttachmentLock';
 import noteLockPrompts from '../../../utils/noteLockPrompts';
+import shim from '@joplin/lib/shim';
 
 export default function useMessageHandler(
 	scrollWhenReadyRef: RefObject<ScrollOptions|null>,
@@ -59,6 +60,7 @@ export default function useMessageHandler(
 				textToCopy: arg0.textToCopy,
 				linkToCopy: arg0.linkToCopy || null,
 				htmlToCopy: '',
+				clipboardAvailableFormats: await shim.clipboard.availableFormats(),
 				insertContent: () => { console.warn('insertContent() not implemented'); },
 				fireEditorEvent: () => { console.warn('fireEditorEvent() not implemented'); },
 				htmlToMd,
