@@ -425,16 +425,18 @@ describe('InteropService.noteLock', () => {
 		}
 	});
 
-	it('should write the key file for a note locked with the profile key even with note lock disabled', async () => {
+	it('should write the key file and the attachment for a note locked with the profile key even with note lock disabled', async () => {
 		await setUpUnlockedSession();
 		const folder = await Folder.save({ title: 'folder' });
-		const note = await Note.save({ title: 'note', body: 'secret', parent_id: folder.id });
+		const { note, resource } = await createNoteAndResource({ parentId: folder.id });
 		await lockNote(note.id);
+		await NoteLockResource.idle();
 
 		Setting.setValue('featureFlag.noteLock', false);
 		await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Raw });
 
 		expect(JSON.parse(await fs.readFile(`${exportDir()}/${noteLockKeyFileName}`, 'utf-8')).id).toBe(NoteLockKey.instance().load().id);
+		expect(await fs.pathExists(`${exportDir()}/resources/${Resource.filename(resource)}`)).toBe(true);
 	});
 
 	test.each([

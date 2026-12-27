@@ -461,7 +461,7 @@ export default class InteropService {
 				exportedNoteIds.push(noteId);
 
 				// A locked note's body is ciphertext, so its resource ids come from the extracted list.
-				const rids = noteLockEnabled && NoteLockNote.isLocked(note)
+				const rids = keepsLockedNotes && NoteLockNote.isLocked(note)
 					? Note.unserializeExtractedResourceIds(note.extracted_resource_ids)
 					: await Note.linkedResourceIds(note.body);
 				resourceIds = resourceIds.concat(rids);
