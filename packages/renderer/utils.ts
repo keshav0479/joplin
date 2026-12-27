@@ -172,8 +172,12 @@ export const resourceStatus = function(ResourceModel: OptionsResourceModel, reso
 			if (resource.encryption_blob_encrypted || resource.encryption_applied) {
 				status = 'encrypted';
 			} else if (resourceInfo.noteLock && resource.is_locked && !resourceInfo.noteLock.path) {
-				status = resourceInfo.noteLock.sessionLocked ? 'locked' : 'decrypting';
+				status = resourceInfo.noteLock.failed ? 'error' : 'decrypting';
+				if (resourceInfo.noteLock.sessionLocked) status = 'locked';
 			}
+		} else if (resource.is_locked && resourceInfo.noteLock?.sessionLocked) {
+			// The download failed. The padlock is still needed to unlock the attachment.
+			status = 'locked';
 		}
 	} else {
 		status = 'notDownloaded';

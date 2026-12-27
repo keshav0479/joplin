@@ -244,7 +244,8 @@ export default class Note extends BaseItem {
 			// needed for other resources since they are simple links.
 			const timestampParam = isImage ? `?t=${resource.updated_time}` : '';
 			// A locked attachment is shown from its decrypted copy. The editor waits until it is ready.
-			const fullPath = isNoteLockEnabled() && resource.is_locked && NoteLockResourceCache.isReady(resource) ? NoteLockResourceCache.path(resource) : Resource.fullPath(resource);
+			const decryptedPath = isNoteLockEnabled() && resource.is_locked ? NoteLockResourceCache.path(resource) : undefined;
+			const fullPath = decryptedPath ?? Resource.fullPath(resource);
 			const resourcePath = options.useAbsolutePaths ? toFileProtocolPath(fullPath) + timestampParam : Resource.relativePath(resource);
 			body = body.replace(new RegExp(`:/${resource.id}`, 'gi'), markdownUtils.escapeLinkUrl(resourcePath));
 		}
@@ -262,12 +263,11 @@ export default class Note extends BaseItem {
 		const pathsToTry = [];
 		if (options.useAbsolutePaths) {
 			// The decrypted copies of locked attachments are mapped back too.
-			for (const dir of [resourceDir, toForwardSlashes(NoteLockResourceCache.dir())]) {
-				pathsToTry.push(`file://${dir}`);
-				pathsToTry.push(`file:///${dir}`);
-				pathsToTry.push(`file://${shim.pathRelativeToCwd(dir)}`);
-				pathsToTry.push(`file:///${shim.pathRelativeToCwd(dir)}`);
-			}
+			if (isNoteLockEnabled()) body = NoteLockResourceCache.toResourcePaths(body);
+			pathsToTry.push(`file://${resourceDir}`);
+			pathsToTry.push(`file:///${resourceDir}`);
+			pathsToTry.push(`file://${shim.pathRelativeToCwd(resourceDir)}`);
+			pathsToTry.push(`file:///${shim.pathRelativeToCwd(resourceDir)}`);
 		} else {
 			const Resource = this.getClass<typeof ResourceClass>('Resource');
 			pathsToTry.push(Resource.baseRelativeDirectoryPath());

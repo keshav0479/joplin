@@ -7,6 +7,8 @@ import { fileUrlToResourceUrl, parseResourceUrl, urlProtocol } from '@joplin/lib
 import { fileUriToPath } from '@joplin/utils/url';
 import { urlDecode } from '@joplin/lib/string-utils';
 import Setting from '@joplin/lib/models/Setting';
+import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
+import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
 
 export const declaration: CommandDeclaration = {
 	name: 'openItem',
@@ -17,7 +19,8 @@ export const runtime = (): CommandRuntime => {
 		execute: async (context: CommandContext, link: string) => {
 			if (!link) throw new Error('Link cannot be empty');
 
-			const fromFileUrl = fileUrlToResourceUrl(link, Setting.value('resourceDir'));
+			// A link to a decrypted copy opens the attachment itself.
+			const fromFileUrl = fileUrlToResourceUrl(isNoteLockEnabled() ? NoteLockResourceCache.toResourcePaths(link) : link, Setting.value('resourceDir'));
 			if (fromFileUrl) {
 				link = fromFileUrl;
 			}

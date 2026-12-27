@@ -13,15 +13,17 @@ describe('utils', () => {
 			filename: (resource: { id?: string }) => `${resource.id}.png`,
 			isSupportedImageMimeType: (type: string) => type === 'image/png',
 		};
-		const render = (noteLock: { path?: string; sessionLocked?: boolean; mismatch?: boolean }) => imageReplacement(ResourceModel, { src: `:/${resourceId}`, alt: '', title: '' }, {
+		const render = (noteLock: { path?: string; sessionLocked?: boolean; failed?: boolean; mismatch?: boolean }, fetchStatus = 2) => imageReplacement(ResourceModel, { src: `:/${resourceId}`, alt: '', title: '' }, {
 			[resourceId]: {
 				item: { id: resourceId, is_locked: 1, mime: 'image/png', updated_time: 1 },
-				localState: { fetch_status: 2 },
+				localState: { fetch_status: fetchStatus },
 				noteLock,
 			},
 		}, './', null, 'postMessage');
 
 		expect(render({})).toContain('resource-status-decrypting');
+		expect(render({ failed: true })).toContain('resource-status-error');
+		expect(render({ failed: true, sessionLocked: true })).toContain('resource-status-locked');
 		const locked = render({ sessionLocked: true }) as string;
 		expect(locked).toContain('resource-status-locked');
 		expect(locked).toContain(`onclick="postMessage(&quot;joplin://${resourceId}&quot;, { resourceId: &quot;${resourceId}&quot; }); return false;"`);
@@ -33,6 +35,8 @@ describe('utils', () => {
 		expect(lockedMismatch).toContain('resource-status-locked note-lock-mismatch');
 		expect(lockedMismatch).toContain(`onclick="event.stopPropagation(); postMessage(&quot;noteLockToggle:${resourceId}&quot;); return false;"`);
 		expect(lockedMismatch).not.toContain('note-lock-indicator');
+		const downloadError = 3;
+		expect(render({ sessionLocked: true, mismatch: true }, downloadError)).toBe(lockedMismatch);
 		const grouped = render({ mismatch: true }) as string;
 		expect(grouped.startsWith('<span class="note-lock-mismatch-group">')).toBe(true);
 		expect(grouped).toContain('class="note-lock-indicator"');

@@ -260,7 +260,7 @@ class MainScreenComponent extends React.Component<Props, State> {
 			const sendCanClose = async (canClose: boolean) => {
 				logger.info('[appClose] Sending appCloseReply - canClose:', canClose);
 				if (canClose) {
-					await NoteLockResourceCache.clear();
+					await NoteLockResourceCache.clear({ showError: false });
 					Setting.setValue('wasClosedSuccessfully', true);
 					await Setting.saveAll();
 				}

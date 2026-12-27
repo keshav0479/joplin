@@ -75,6 +75,8 @@ export interface ResourceInfo {
 		path?: string;
 		// The session is locked, so the attachment cannot be decrypted until it is unlocked.
 		sessionLocked?: boolean;
+		// The attachment could not be decrypted.
+		failed?: boolean;
 		// The attachment is locked and its note is not, or the other way round.
 		mismatch?: boolean;
 	};
