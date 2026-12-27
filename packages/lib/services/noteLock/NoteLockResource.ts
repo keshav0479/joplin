@@ -78,7 +78,14 @@ const saveLockState = async (resource: ResourceEntity, isLocked: boolean, transf
 	const path = Resource.fullPath(resource);
 	if (await fileHasNoteLockHeader(path) !== isLocked) {
 		const tempPath = `${path}.tmp`;
+		const blobUpdatedTime = async () => (await Resource.load(resource.id, { fields: ['blob_updated_time'] }))?.blob_updated_time;
+		const timeBefore = await blobUpdatedTime();
 		await transform(path, tempPath);
+		// A sync may have brought a newer version of the file meanwhile. It is kept as it is, and shown as not matching its note.
+		if (await blobUpdatedTime() !== timeBefore) {
+			await shim.fsDriver().remove(tempPath);
+			return;
+		}
 		await replaceFile(tempPath, path);
 	}
 
@@ -129,7 +136,7 @@ const updateNoteResources = async (noteId: string, key: DecryptedNoteLockKey) =>
 
 export default class NoteLockResource {
 
-	// Set by each app to its store's dispatch, for the banner.
+	// Set by each app to its store's dispatch, for the banner and the notification of a failed cleanup.
 	public static dispatch: Dispatch = (action => action) as Dispatch;
 
 	// Set by the desktop app's attachment edit watcher: an attachment open in an external app would have its plain edits
@@ -161,8 +168,9 @@ export default class NoteLockResource {
 	public static async setLockState(resourceId: string, isLocked: boolean) {
 		const key = NoteLockSession.instance().decryptedKey();
 		await this.run_(async () => {
-			const [resource] = await downloadedResources([resourceId], !isLocked);
-			if (!resource) return;
+			const resource: ResourceEntity = await Resource.load(resourceId);
+			if (!resource || !!resource.is_locked === isLocked) return;
+			if (!(await Resource.isReady(resource))) throw new Error(_('This attachment is not downloaded or not decrypted yet'));
 			// Locked with a key replaced by a password reset.
 			if (!isLocked && (await this.fileHeader(resource)).masterKeyId !== key.id) throw new Error(_('This attachment could not be unlocked. If it was locked prior to a password reset, the content is no longer recoverable'));
 			await NoteLockService.withDecryptedKey(scoped => saveLockState(resource, isLocked, isLocked ? scoped.encryptFile : scoped.decryptFile), key);

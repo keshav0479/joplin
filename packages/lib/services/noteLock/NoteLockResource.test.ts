@@ -163,6 +163,47 @@ describe('NoteLockResource', () => {
 		expect(fileContentEqual(path, `${supportDir}/photo.jpg`)).toBe(true);
 	});
 
+	it('should lock the last edit made in an external app, which is saved just before', async () => {
+		const { note, resource } = await noteWithAttachment();
+		const edited = `${supportDir}/welcome.pdf`;
+		jest.spyOn(NoteLockResource, 'beforeLock').mockImplementationOnce(async id => { await Resource.updateResourceBlobContent(id, edited); });
+
+		await lockNote(note, true);
+
+		expect((await Resource.load(resource.id)).is_locked).toBe(1);
+		await lockNote(note, false);
+		expect(fileContentEqual(Resource.fullPath(resource), edited)).toBe(true);
+	});
+
+	it('should keep a new version of the file that a sync brings while the old one is being encrypted', async () => {
+		const { note, resource } = await noteWithAttachment();
+		const newFile = `${supportDir}/welcome.pdf`;
+		const realEncryptFile = NoteLockService.prototype.encryptFile;
+		jest.spyOn(NoteLockService.prototype, 'encryptFile').mockImplementationOnce(async function(this: NoteLockService, ...args: Parameters<NoteLockService['encryptFile']>) {
+			await realEncryptFile.apply(this, args);
+			await shim.fsDriver().copy(newFile, Resource.fullPath(resource));
+			await Resource.save({ id: resource.id, blob_updated_time: resource.blob_updated_time + 1 }, { autoTimestamp: false });
+		});
+
+		await lockNote(note, true);
+		expect(fileContentEqual(Resource.fullPath(resource), newFile)).toBe(true);
+		expect((await Resource.load(resource.id)).is_locked).toBe(0);
+
+		await NoteLockResource.update(note.id);
+		expect((await Resource.load(resource.id)).is_locked).toBe(1);
+		const plainPath = `${Resource.fullPath(resource)}.plain`;
+		await NoteLockResource.decryptFile(resource, plainPath, NoteLockSession.instance().decryptedKey());
+		expect(fileContentEqual(plainPath, newFile)).toBe(true);
+	});
+
+	it.each([true, false])('should say why the lock of a file that is not on this device cannot change (locking: %s)', async isLocking => {
+		const { resource } = await noteWithAttachment();
+		await Resource.save({ id: resource.id, is_locked: isLocking ? 0 : 1 });
+		await Resource.setLocalState(resource.id, { fetch_status: Resource.FETCH_STATUS_ERROR });
+
+		await expect(NoteLockResource.setLockState(resource.id, isLocking)).rejects.toThrow('This attachment is not downloaded or not decrypted yet');
+	});
+
 	it('should not share a locked attachment', async () => {
 		const { note, resource } = await noteWithAttachment();
 		await lockNote(note, true);
