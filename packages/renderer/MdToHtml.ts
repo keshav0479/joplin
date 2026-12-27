@@ -496,7 +496,8 @@ export default class MdToHtml implements MarkupRenderer {
 			this.lastCodeHighlightCacheKey_ = options.codeHighlightCacheKey;
 		}
 
-		const cacheKey = md5(escape(body + this.customCss_ + JSON.stringify(options) + JSON.stringify(options.theme)));
+		// Not hashed: only one entry is kept, and hashing it takes over a second in a note with thousands of resources.
+		const cacheKey = body + this.customCss_ + JSON.stringify(options) + JSON.stringify(options.theme);
 		const cachedOutput = this.cachedOutputs_[cacheKey];
 		if (cachedOutput) return cachedOutput;
 
