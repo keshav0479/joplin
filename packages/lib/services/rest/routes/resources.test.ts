@@ -26,33 +26,34 @@ describe('routes/resources', () => {
 		Setting.setValue('featureFlag.noteLock', true);
 	});
 
-	it('should answer as if a locked attachment did not exist when it is read through the API', async () => {
+	it('should only give the details of a locked attachment through the API, not its file, its notes or a search result', async () => {
 		const resource = await lockedResource();
 		const plain = await shim.createResourceFromPath(`${supportDir}/photo.jpg`, { title: 'photo plain' });
 		const note = await Note.save({ title: 'both', body: `![](:/${resource.id}) ![](:/${plain.id})` });
 		const lockedNote = await Note.save({ title: 'locked', body: `![](:/${plain.id})`, is_locked: 1 });
 		const api = new Api();
 
-		for (const path of [`resources/${resource.id}`, `resources/${resource.id}/file`]) {
-			await expect(api.route(RequestMethod.GET, path)).rejects.toMatchObject({ httpCode: 404 });
-		}
+		expect(await api.route(RequestMethod.GET, `resources/${resource.id}`)).toMatchObject({ id: resource.id, title: resource.title });
+		await expect(api.route(RequestMethod.GET, `resources/${resource.id}/file`)).rejects.toMatchObject({ httpCode: 404 });
 		const ids = (response: { items: { id: string }[] }) => response.items.map(item => item.id);
 		expect(ids(await api.route(RequestMethod.GET, `resources/${resource.id}/notes`))).toEqual([]);
-		expect(ids(await api.route(RequestMethod.GET, 'resources'))).not.toContain(resource.id);
-		expect(ids(await api.route(RequestMethod.GET, 'resources'))).toContain(plain.id);
+		expect(ids(await api.route(RequestMethod.GET, 'resources')).sort()).toEqual([resource.id, plain.id].sort());
 		expect(ids(await api.route(RequestMethod.GET, 'search', { query: 'photo*', type: 'resource' }))).toEqual([plain.id]);
 		expect(ids(await api.route(RequestMethod.GET, `notes/${note.id}/resources`))).toEqual([plain.id]);
 		// A locked note's body cannot be read, so none of its attachments are listed.
 		expect(ids(await api.route(RequestMethod.GET, `notes/${lockedNote.id}/resources`))).toEqual([]);
 	});
 
-	it('should not let the API replace the file of a locked attachment, or change its lock state', async () => {
+	it('should let the API delete a locked attachment, but not change it', async () => {
 		const resource = await lockedResource();
 		const api = new Api();
 
-		await expect(api.route(RequestMethod.PUT, `resources/${resource.id}`, null, null, [{ path: `${supportDir}/photo.jpg` }])).rejects.toThrow('The file of a locked attachment cannot be read or changed through the API');
-		await expect(api.route(RequestMethod.PUT, `resources/${resource.id}`, null, JSON.stringify({ is_locked: 0 }))).rejects.toThrow('The lock state of an attachment cannot be changed through the API');
-		expect((await Resource.load(resource.id)).is_locked).toBe(1);
+		await expect(api.route(RequestMethod.PUT, `resources/${resource.id}`, null, null, [{ path: `${supportDir}/photo.jpg` }])).rejects.toMatchObject({ httpCode: 404 });
+		await expect(api.route(RequestMethod.PUT, `resources/${resource.id}`, null, JSON.stringify({ title: 'new', is_locked: 0 }))).rejects.toMatchObject({ httpCode: 404 });
+		expect(await Resource.load(resource.id)).toMatchObject({ is_locked: 1, title: resource.title });
+
+		await api.route(RequestMethod.DELETE, `resources/${resource.id}`);
+		expect(await Resource.load(resource.id)).toBeUndefined();
 	});
 
 	it('should not let the API lock an attachment', async () => {
