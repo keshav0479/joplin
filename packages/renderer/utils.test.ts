@@ -28,7 +28,6 @@ describe('utils', () => {
 		expect(render({ path: `locked-cache/${resourceId}.png`, mismatch: true })).toEqual({
 			'data-resource-id': resourceId,
 			src: `./locked-cache/${resourceId}.png?t=1`,
-			class: 'note-lock-mismatch',
 		});
 		const lockedMismatch = render({ sessionLocked: true, mismatch: true }) as string;
 		expect(lockedMismatch).toContain('resource-status-locked note-lock-mismatch');

@@ -256,7 +256,6 @@ export const imageReplacement = function(ResourceModel: OptionsResourceModel, ma
 		return {
 			'data-resource-id': resource.id,
 			src: newSrc,
-			...(result.noteLock?.mismatch ? { class: 'note-lock-mismatch' } : {}),
 		};
 	}
 
