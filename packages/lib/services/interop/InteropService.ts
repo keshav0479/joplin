@@ -413,6 +413,7 @@ export default class InteropService {
 		// Backups keep locked notes encrypted; other formats export them decrypted only when decryptLockedNotes is set.
 		const keepsLockedNotes = options.format === ExportModuleOutputFormat.Raw || options.format === ExportModuleOutputFormat.Jex;
 		let lockedNotesSkipped = 0;
+		let lockedResourcesSkipped = 0;
 		const decryptedResourcePaths: string[] = [];
 		// Read once, so enabling the feature partway through cannot leave the locked notes queued before it as ciphertext.
 		// Turning it off partway is caught by the gated load in decryptedNoteForExport_.
@@ -551,11 +552,11 @@ export default class InteropService {
 						if (noteLockEnabled && item.is_locked && !keepsLockedNotes) {
 							// Like the locked notes above.
 							if (options.skipLockedNotes) continue;
-							const title = item.title || item.id;
 							if (!options.decryptLockedNotes) {
-								result.warnings.push(sprintf('The attachment "%s" is locked and was not exported.', title));
+								lockedResourcesSkipped++;
 								continue;
 							}
+							const title = item.title || item.id;
 							const keyId = await NoteLockResource.fileHeader(item).then(header => header.masterKeyId, (): null => null);
 							const cannotDecrypt = sprintf('The attachment "%s" is locked and could not be decrypted, so it was not exported.', title);
 							if (!noteLockKey) {
@@ -591,6 +592,7 @@ export default class InteropService {
 		for (const path of decryptedResourcePaths) await shim.fsDriver().remove(path);
 
 		if (lockedNotesSkipped) result.warnings.push(`${lockedNotesSkipped} locked note(s) could not be unlocked and were not exported`);
+		if (lockedResourcesSkipped) result.warnings.push(`${lockedResourcesSkipped} locked attachment(s) were not exported`);
 
 		return result;
 	}

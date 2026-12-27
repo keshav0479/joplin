@@ -143,7 +143,7 @@ describe('InteropService.noteLock', () => {
 
 	test.each([
 		['leave out a locked attachment without a warning when the locked notes are skipped', { skipLockedNotes: true }, null],
-		['not decrypt a locked attachment unless asked to, even with the session unlocked', {}, 'is locked and was not exported.'],
+		['only count a locked attachment unless asked to decrypt it, even with the session unlocked', {}, '1 locked attachment(s) were not exported'],
 	])('should %s, like the locked notes', async (_case, options, warning) => {
 		await setUpUnlockedSession();
 		const folder = await Folder.save({ title: 'folder' });
@@ -154,7 +154,7 @@ describe('InteropService.noteLock', () => {
 
 		const result = await InteropService.instance().export({ path: exportDir(), format: ExportModuleOutputFormat.Markdown, sourceNoteIds: [plainNote.id], ...options });
 
-		expect(result.warnings).toEqual(warning ? [`The attachment "${resource.title}" ${warning}`] : []);
+		expect(result.warnings).toEqual(warning ? [warning] : []);
 		expect(await fs.pathExists(`${exportDir()}/_resources`) ? await fs.readdir(`${exportDir()}/_resources`) : []).toEqual([]);
 	});
 
