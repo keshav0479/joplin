@@ -64,6 +64,7 @@ describe('linkReplacement', () => {
 		expect(ready.resourceReady).toBe(true);
 		expect(ready.resourceFullPath).toBe(`/resources/locked-cache/${resourceId}.pdf`);
 		expect(ready.html).toContain('class=\'note-lock-mismatch\'');
+		expect(ready.html).toMatch(/><span class="note-lock-indicator"[^]*<\/span><span class="resource-icon fa-file-pdf"><\/span>$/);
 	});
 
 	test('should handle resource links - idle status', () => {

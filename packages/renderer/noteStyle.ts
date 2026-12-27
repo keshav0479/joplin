@@ -94,6 +94,11 @@ const notLoadedCss = `
 		margin: 0 .3em;
 	}
 
+	/* Before a file icon, about as far from the left of the box as from its top, and from the icon as that is from the text. */
+	.note-lock-indicator:first-child {
+		margin: 0 .4em 0 .1em;
+	}
+
 	.note-lock-indicator img {
 		display: block;
 		width: 1.15em;

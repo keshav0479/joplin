@@ -148,7 +148,7 @@ export default function(href: string, options: Options = null): LinkReplacementR
 	}
 
 	return {
-		html: `<a ${attrHtml.join(' ')}>${icon}${resourceId ? utils.noteLockIndicator(options.resources[resourceId], resourceId, options.postMessageSyntax) : ''}`,
+		html: `<a ${attrHtml.join(' ')}>${resourceId ? utils.noteLockIndicator(options.resources[resourceId], resourceId, options.postMessageSyntax) : ''}${icon}`,
 		resourceReady: true,
 		resource,
 		resourceFullPath: resourceFullPath,
