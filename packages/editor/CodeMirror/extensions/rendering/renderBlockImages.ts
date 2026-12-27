@@ -80,6 +80,9 @@ class ImageWidget extends WidgetType {
 
 					dom.style.minHeight = '';
 				};
+			} else {
+				// The picture is no longer available, for example because it is locked again.
+				image.removeAttribute('src');
 			}
 		};
 

@@ -25,6 +25,7 @@ import RichTextEditor from './RichTextEditor';
 import { ResourceInfos } from '@joplin/renderer/types';
 import CommandService from '@joplin/lib/services/CommandService';
 import Resource from '@joplin/lib/models/Resource';
+import usePrevious from '@joplin/lib/hooks/usePrevious';
 import { join } from 'path';
 import uuid from '@joplin/lib/uuid';
 import shim from '@joplin/lib/shim';
@@ -409,6 +410,7 @@ function NoteEditor(props: Props) {
 	}, [editorSettings, editorControl]);
 
 	const lastNoteResources = useRef<ResourceInfos>(props.noteResources);
+	const previousNoteResources = usePrevious(props.noteResources, props.noteResources);
 	useEffect(() => {
 		const isDownloaded = (resourceInfos: ResourceInfos, resourceId: string) => {
 			return resourceInfos[resourceId]?.localState?.fetch_status === Resource.FETCH_STATUS_DONE;
@@ -423,10 +425,14 @@ function NoteEditor(props: Props) {
 			const wasEncrypted = isEncrypted(lastNoteResources.current, key);
 			const hasDecrypted = wasEncrypted && !isEncrypted(props.noteResources, key);
 
-			if (hasDownloaded || hasDecrypted) {
+			// The decrypted copy of a locked attachment comes and goes with the note lock session.
+			const lockedCopyChanged = previousNoteResources[key]?.noteLock?.path !== props.noteResources[key]?.noteLock?.path;
+
+			if (hasDownloaded || hasDecrypted || lockedCopyChanged) {
 				editorControl.onResourceChanged(key);
 			}
 		}
+		// eslint-disable-next-line @seiyab/react-hooks/exhaustive-deps -- Only a change of the resources matters, and previousNoteResources changes after each render
 	}, [props.noteResources, editorControl]);
 
 	useEditorCommandHandler(editorControl);
