@@ -289,6 +289,46 @@ describe('RichTextEditor', () => {
 		).toBeTruthy();
 	});
 
+	it.each([
+		{ label: 'a picture', path: 'photo.jpg', link: (id: string) => `![photo](:/${id})` },
+		{ label: 'a file', path: 'welcome.pdf', link: (id: string) => `[file](:/${id})` },
+	])('should not save the padlock of $label whose lock does not match its note', async ({ path, link }) => {
+		const resource = await shim.createResourceFromPath(join(supportDir, path));
+		let body = `${link(resource.id)}\n\nTest`;
+		render(<WrappedEditor
+			noteBody={body}
+			noteResources={{ [resource.id]: { localState: await Resource.localState(resource.id), item: resource, noteLock: { mismatch: true } } }}
+			onBodyChange={newBody => { body = newBody; }}
+		/>);
+
+		mockTyping(await getEditorWindow(), ' typed');
+
+		await waitFor(() => {
+			expect(body).toContain('Test typed');
+		});
+		expect(body).toContain(`(:/${resource.id}`);
+		expect(body).not.toContain('data:image');
+	});
+
+	it.each([
+		{ label: 'is locked', noteLock: { sessionLocked: true }, fetchStatus: Resource.FETCH_STATUS_DONE },
+		{ label: 'is not downloaded', noteLock: undefined, fetchStatus: Resource.FETCH_STATUS_IDLE },
+	])('should keep the link of a file that $label when typing next to it', async ({ noteLock, fetchStatus }) => {
+		const resource = { ...await shim.createResourceFromPath(join(supportDir, 'welcome.pdf')), is_locked: noteLock ? 1 : 0 };
+		let body = `[file](:/${resource.id}) Test`;
+		render(<WrappedEditor
+			noteBody={body}
+			noteResources={{ [resource.id]: { localState: { fetch_status: fetchStatus }, item: resource, noteLock } }}
+			onBodyChange={newBody => { body = newBody; }}
+		/>);
+
+		mockTyping(await getEditorWindow(), ' typed');
+
+		await waitFor(() => {
+			expect(body.trim()).toBe(`[file](:/${resource.id}) Test typed`);
+		});
+	});
+
 	it('should render clickable internal note links', async () => {
 		const linkTarget = await Note.save({ title: 'test' });
 		const body = `[link](:/${linkTarget.id})`;
