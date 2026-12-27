@@ -3,7 +3,7 @@ import Note from '../../models/Note';
 import Resource from '../../models/Resource';
 import Setting from '../../models/Setting';
 import shim from '../../shim';
-import { db, encryptionService, fileContentEqual, setupDatabaseAndSynchronizer, supportDir, switchClient } from '../../testing/test-utils';
+import { db, encryptionService, fileContentEqual, setupDatabaseAndSynchronizer, simulateReadOnlyShareEnv, supportDir, switchClient } from '../../testing/test-utils';
 import { NoteEntity, ResourceEntity, ResourceOcrStatus } from '../database/types';
 import EncryptionService from '../e2ee/EncryptionService';
 import ResourceService from '../ResourceService';
@@ -224,6 +224,17 @@ describe('NoteLockResource', () => {
 		const locked = await Resource.load(resource.id);
 		expect(locked.share_id).toBe('');
 		expect(locked.is_shared).toBe(0);
+	});
+
+	it('should not change the file of an attachment in a read-only share', async () => {
+		const { resource } = await noteWithAttachment();
+		await Resource.save({ id: resource.id, share_id: 'share1' });
+
+		const cleanup = simulateReadOnlyShareEnv('share1');
+		await expect(NoteLockResource.setLockState(resource.id, true)).rejects.toThrow('Cannot change or delete a read-only item');
+		cleanup();
+
+		expect(fileContentEqual(Resource.fullPath(resource), `${supportDir}/photo.jpg`)).toBe(true);
 	});
 
 	it('should lock the attachments during a bulk lock before it returns', async () => {

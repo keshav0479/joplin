@@ -1,8 +1,10 @@
 import { Dispatch } from 'redux';
 import { Mutex } from 'async-mutex';
 import Logger from '@joplin/utils/Logger';
+import ItemChange from '../../models/ItemChange';
 import Note from '../../models/Note';
 import Resource from '../../models/Resource';
+import { checkIfItemCanBeChanged, ItemSlice } from '../../models/utils/readOnly';
 import shim from '../../shim';
 import { _, _n } from '../../locale';
 import { NoteEntity, ResourceEntity, ResourceOcrStatus } from '../database/types';
@@ -40,7 +42,7 @@ const linkedResourceIds = async (noteId: string) => {
 const downloadedResources = async (resourceIds: string[], isLocked: boolean) => {
 	if (!resourceIds.length) return [];
 	const resources: ResourceEntity[] = await Resource.modelSelectAll(`
-		SELECT id, mime, file_extension FROM resources
+		SELECT id, mime, file_extension, share_id FROM resources
 		WHERE id IN (${Resource.escapeIdsForSql(resourceIds)}) AND is_locked = ? AND encryption_blob_encrypted = 0
 	`, [isLocked ? 1 : 0]);
 	const output: ResourceEntity[] = [];
@@ -74,6 +76,8 @@ const replaceFile = async (srcPath: string, destPath: string) => {
 // The file is written first and the row after, so an interrupted run leaves an encrypted file
 // with is_locked = 0, which the header check picks up on the next run.
 const saveLockState = async (resource: ResourceEntity, isLocked: boolean, transform: (srcPath: string, destPath: string)=> Promise<unknown>) => {
+	// Saving the row of a read-only attachment fails, so its file must not be replaced before that.
+	checkIfItemCanBeChanged(Resource.modelType(), ItemChange.SOURCE_UNSPECIFIED, resource as ItemSlice, Resource.syncShareCache);
 	if (isLocked) await NoteLockResource.beforeLock(resource.id);
 	const path = Resource.fullPath(resource);
 	if (await fileHasNoteLockHeader(path) !== isLocked) {
