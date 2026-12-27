@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { useState, useEffect, useCallback, useRef, forwardRef, useImperativeHandle, useMemo, Ref } from 'react';
+import { useState, useEffect, useCallback, useContext, useRef, forwardRef, useImperativeHandle, useMemo, Ref } from 'react';
 import { ScrollOptions, ScrollOptionTypes, EditorCommand, NoteBodyEditorProps, ResourceInfos, HtmlToMarkdownHandler, ScrollToTextValue, NoteBodyEditorRef } from '../../utils/types';
 import { resourcesStatus, commandAttachFileToBody, getResourcesFromPasteEvent, processPastedHtml } from '../../utils/resourceHandling';
 import attachedResources from '@joplin/lib/utils/attachedResources';
+import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import useScroll from './utils/useScroll';
 import styles_ from './styles';
 import CommandService from '@joplin/lib/services/CommandService';
@@ -13,6 +14,7 @@ import usePluginServiceRegistration from '../../utils/usePluginServiceRegistrati
 import { utils as pluginUtils } from '@joplin/lib/services/plugins/reducer';
 import { _, closestSupportedLocale } from '@joplin/lib/locale';
 import useContextMenu from './utils/useContextMenu';
+import { WindowIdContext } from '../../../NewWindowOrIFrame';
 import { copyHtmlToClipboard, htmlToClipboardData } from '../../utils/clipboardUtils';
 import shim from '@joplin/lib/shim';
 import { MarkupLanguage, MarkupToHtml } from '@joplin/renderer';
@@ -101,6 +103,7 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 	const [scriptLoaded, setScriptLoaded] = useState(false);
 	const [editorReady, setEditorReady] = useState(false);
 	const [draggingStarted, setDraggingStarted] = useState(false);
+	const windowId = useContext(WindowIdContext);
 
 	const props_onMessage = useRef(null);
 	props_onMessage.current = props.onMessage;
@@ -662,6 +665,11 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 		editor.mode.set(props.disabled ? 'readonly' : 'design');
 	}, [editor, props.disabled]);
 
+	useEffect(() => {
+		// So that the plugin buttons follow the lock.
+		if (isNoteLockEnabled()) editor?.nodeChanged();
+	}, [editor, props.noteIsLocked]);
+
 	// -----------------------------------------------------------------------------------------
 	// Create and setup the editor
 	// -----------------------------------------------------------------------------------------
@@ -897,6 +905,17 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 							icon: pluginCommandName,
 							onAction: function() {
 								void CommandService.instance().execute(pluginCommandName);
+							},
+							onSetup: function(api) {
+								const updateEnabled = () => {
+									if (!isNoteLockEnabled()) return;
+									const context = CommandService.instance().currentWhenClauseContext({ windowId });
+									const allowed = !context.noteIsLocked || CommandService.instance().isEnabled(pluginCommandName, context);
+									api.setEnabled(allowed && !editor.mode.isReadOnly());
+								};
+								updateEnabled();
+								editor.on('NodeChange SwitchMode', updateEnabled);
+								return () => editor.off('NodeChange SwitchMode', updateEnabled);
 							},
 						});
 					}

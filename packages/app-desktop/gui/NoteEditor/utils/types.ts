@@ -163,6 +163,7 @@ export interface NoteBodyEditorProps {
 	showNoteLinkIcon: boolean;
 	conflictReloadCount?: number;
 	conflictIsInView?: boolean;
+	noteIsLocked?: boolean;
 	noteLockSessionUnlocked?: boolean;
 	noteLockEnabled?: boolean;
 	onConflictInstallFailed?: (failed: boolean)=> void;

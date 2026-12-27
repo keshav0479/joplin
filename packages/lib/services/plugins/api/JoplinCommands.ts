@@ -121,7 +121,8 @@ export default class JoplinCommands {
 			},
 		};
 
-		if ('enabledCondition' in command) runtime.enabledCondition = command.enabledCondition;
+		// To plugins a locked note is always read-only, since they cannot read or change its attachments through the API.
+		if ('enabledCondition' in command) runtime.enabledCondition = command.enabledCondition?.replace(/!noteIsReadOnly\b/g, '!noteIsReadOnly && !noteIsLocked');
 
 		CommandService.instance().registerDeclaration(declaration);
 		CommandService.instance().registerRuntime(declaration.name, runtime);

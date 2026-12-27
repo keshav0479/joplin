@@ -391,13 +391,14 @@ function NoteEditorContent(props: NoteEditorProps) {
 	}, [hasTitleConflict, resolvedTitle, remoteUpdatedTime, originalIsStale, askToReloadConflict, onConflictReload, conflictInstallFailed, conflictMergeUpdatedTime, conflictChecked, noteHasConflict, nextConflictAfter, props.dispatch]);
 
 	const shownEditorViewIds = useVisiblePluginEditorViewIds(props.plugins, windowId, conflictRestrictsEditor);
+	const noteIsLocked = isNoteLockEnabled() && !!props.notes.find(n => n.id === effectiveNoteId)?.is_locked;
 	useConnectToEditorPlugin({
 		startupPluginsLoaded: props.startupPluginsLoaded,
 		setFormNote,
 		scheduleSaveNote,
 		formNote,
 		effectiveNoteId,
-		noteIsLocked: isNoteLockEnabled() && !!props.notes.find(n => n.id === effectiveNoteId)?.is_locked,
+		noteIsLocked,
 		shownEditorViewIds,
 		activeEditorView: editorView,
 		plugins: props.plugins,
@@ -763,6 +764,7 @@ function NoteEditorContent(props: NoteEditorProps) {
 		showNoteLinkIcon: props.showNoteLinkIcon,
 		conflictReloadCount,
 		conflictIsInView: isConflictNote,
+		noteIsLocked,
 		noteLockSessionUnlocked: props.noteLockSessionUnlocked,
 		noteLockEnabled: props.noteLockEnabled,
 		onConflictInstallFailed: setConflictInstallFailed,
