@@ -594,6 +594,9 @@ function NoteEditorContent(props: NoteEditorProps) {
 		handleProvisionalFlag();
 
 		setFormNote(prev => {
+			// The next note is already loaded, while the editor still has the content of this one.
+			if (prev.id !== formNote.id) return prev;
+
 			return {
 				...prev,
 				bodyWillChangeId: event.changeId,
@@ -607,6 +610,13 @@ function NoteEditorContent(props: NoteEditorProps) {
 			status: 'saving',
 		});
 	}, [formNote, setFormNote, handleProvisionalFlag, props.dispatch]);
+
+	// What is typed during a note switch, after the previous note was saved, is not saved, so its status is cleared here.
+	useEffect(() => {
+		return () => {
+			props.dispatch({ type: 'EDITOR_NOTE_STATUS_REMOVE', id: formNote.id });
+		};
+	}, [formNote.id, props.dispatch]);
 
 	const { scrollWhenReadyRef, clearScrollWhenReady } = useScrollWhenReadyOptions({
 		noteId: formNote.id,
