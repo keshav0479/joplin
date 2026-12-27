@@ -15,7 +15,7 @@ import { AppState } from '../app.reducer';
 import * as urlUtils from '@joplin/lib/urlUtils';
 import { Tooltip } from 'react-tooltip';
 import { connect } from 'react-redux';
-import shared from '@joplin/lib/components/shared/note-screen-shared';
+import useAttachedResources from '@joplin/lib/hooks/useAttachedResources';
 import getHelpMessage from '@joplin/lib/components/shared/NoteRevisionViewer/getHelpMessage';
 import shim, { MessageBoxType } from '@joplin/lib/shim';
 import { RefObject, useCallback, useRef, useState } from 'react';
@@ -29,11 +29,8 @@ import { getGlobalSettings } from '@joplin/renderer/types';
 import Setting from '@joplin/lib/models/Setting';
 import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import NoteLockService from '@joplin/lib/services/noteLock/NoteLockService';
-import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
-import noteLockResourceInfos from '@joplin/lib/services/noteLock/noteLockResourceInfos';
 import { unlockForRevisionAttachment } from '@joplin/lib/services/noteLock/toggleAttachmentLock';
 import noteLockPrompts from '../utils/noteLockPrompts';
-import eventManager, { EventName } from '@joplin/lib/eventManager';
 import NoteLockPanel from './NoteEditor/NoteLockPanel/NoteLockPanel';
 import hasNoteLockKey from './utils/hasNoteLockKey';
 import { Dispatch } from 'redux';
@@ -67,19 +64,7 @@ const useNoteContent = (
 	// this keeps the restored copy a valid locked note, so it is never decrypted for restore.
 	const [restoreNote, setRestoreNote] = useState<NoteEntity>(null);
 	const [decryptFailed, setDecryptFailed] = useState(false);
-	// Bumped as each locked attachment finishes decrypting in the background, so the revision is shown again with it.
-	const [decryptedCount, setDecryptedCount] = useState(0);
-
-	useEffect(() => {
-		if (!isNoteLockEnabled()) return () => {};
-		const onDecrypted = () => setDecryptedCount(count => count + 1);
-		eventManager.on(EventName.NoteLockResourceDecrypted, onDecrypted);
-		return () => {
-			eventManager.off(EventName.NoteLockResourceDecrypted, onDecrypted);
-			// Leaving the revision stops its attachments decrypting.
-			NoteLockResourceCache.cancelLoading();
-		};
-	}, [currentRevId]);
+	const attachedResources = useAttachedResources(note, note?.body ?? '', !!note?.is_locked);
 
 	const markupToHtml = useMarkupToHtml({
 		themeId,
@@ -126,9 +111,9 @@ const useNoteContent = (
 	useQueuedAsyncEffect(async () => {
 		const noteBody = note?.body ?? _('This note has no history');
 		const markupLanguage = note?.markup_language ?? MarkupLanguage.Markdown;
-		const resources = await shared.attachedResources(noteBody);
 		const result = await markupToHtml(markupLanguage, noteBody, {
-			resourceInfos: noteLockResourceInfos(resources, !!note?.is_locked),
+			resourceInfos: attachedResources.resources,
+			resourcesPending: attachedResources.pending,
 			whiteBackgroundNoteRendering: markupLanguage === MarkupLanguage.Html,
 			globalSettings: getGlobalSettings(Setting),
 			showNoteLinkIcon,
@@ -137,7 +122,7 @@ const useNoteContent = (
 		viewerRef.current.setHtml(result.html, {
 			pluginAssets: result.pluginAssets,
 		});
-	}, [note, viewerRef, markupToHtml, showNoteLinkIcon, decryptedCount]);
+	}, [note, viewerRef, markupToHtml, showNoteLinkIcon, attachedResources.resources, attachedResources.pending]);
 
 	return { note, restoreNote, decryptFailed };
 };

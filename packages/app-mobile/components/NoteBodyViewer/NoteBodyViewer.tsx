@@ -36,6 +36,7 @@ interface Props {
 	noteMarkupLanguage: MarkupLanguage;
 	highlightedKeywords: string[];
 	noteResources: Record<string, ResourceInfo>;
+	noteResourcesPending: boolean;
 	paddingBottom: number;
 	initialScrollPercent: number|null;
 	noteHash: string;
@@ -112,6 +113,7 @@ function NoteBodyViewer(props: Props) {
 		themeId: props.themeId,
 		highlightedKeywords: props.highlightedKeywords,
 		noteResources: props.noteResources,
+		noteResourcesPending: props.noteResourcesPending,
 		noteHash: props.noteHash,
 		initialScrollPercent: props.initialScrollPercent,
 

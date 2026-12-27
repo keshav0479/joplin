@@ -120,8 +120,6 @@ function NoteEditorContent(props: NoteEditorProps) {
 	});
 	const formNote_beforeLoad = useCallback(async (event: OnLoadEvent) => {
 		await saveNoteIfWillChange(event.formNote);
-		// The attachments of the note being left stop decrypting. The finished copies stay for when it is opened again.
-		if (isNoteLockEnabled()) NoteLockResourceCache.cancelLoading();
 		// The lock must wait for the pending saves of the note being left: a locked note's save
 		// needs the unlocked session to encrypt, so locking first would drop the last edits.
 		// The note being left may have no form note at all (unlock or cannot-decrypt overlay).
@@ -185,7 +183,7 @@ function NoteEditorContent(props: NoteEditorProps) {
 		}
 	}, [effectiveNoteId, props.dispatch]);
 
-	const { formNote, setFormNote, isNewNote, resourceInfos, decryptFailed, loadBlocked } = useFormNote({
+	const { formNote, setFormNote, isNewNote, resourceInfos, resourcesPending, decryptFailed, loadBlocked } = useFormNote({
 		noteId: effectiveNoteId,
 		isProvisional: props.isProvisional,
 		titleInputRef: titleInputRef,
@@ -200,6 +198,7 @@ function NoteEditorContent(props: NoteEditorProps) {
 		onReloadInProgressChange,
 		editorNoteReloadTimeRequest: props.editorNoteReloadTimeRequest,
 	});
+	const noteLockMismatch = useMemo(() => Object.values(resourceInfos).some(info => info.noteLock?.mismatch), [resourceInfos]);
 	setFormNoteRef.current = setFormNote;
 	formNoteRef.current = { ...formNote };
 
@@ -733,6 +732,7 @@ function NoteEditorContent(props: NoteEditorProps) {
 		editorNoteReloadTimeRequest: props.editorNoteReloadTimeRequest,
 		initialCursorLocation,
 		resourceInfos: resourceInfos,
+		resourcesPending,
 		resourceDirectory: Setting.value('resourceDir'),
 		htmlToMarkdown: htmlToMarkdown,
 		markupToHtml: markupToHtml,
@@ -1069,7 +1069,7 @@ function NoteEditorContent(props: NoteEditorProps) {
 					conflictTitle={hasTitleConflict ? conflictTitle : undefined}
 					resolvedTitle={resolvedTitle}
 					onResolvedTitleChange={setResolvedTitle}
-					noteLockMismatch={isNoteLockEnabled() && Object.values(resourceInfos ?? {}).some(info => info.noteLock?.mismatch)}
+					noteLockMismatch={noteLockMismatch}
 					noteIsLocked={!!formNote.is_locked}
 				/>
 				{renderSearchInfo()}

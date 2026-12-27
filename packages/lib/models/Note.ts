@@ -8,7 +8,7 @@ import Setting from './Setting';
 import shim from '../shim';
 import time from '../time';
 import markdownUtils from '../markdownUtils';
-import { FolderEntity, NoteEntity, SyncItemEntity } from '../services/database/types';
+import { FolderEntity, NoteEntity, ResourceEntity, SyncItemEntity } from '../services/database/types';
 import Tag from './Tag';
 const { sprintf } = require('sprintf-js');
 import syncDebugLog from '../services/synchronizer/syncDebugLog';
@@ -233,14 +233,10 @@ export default class Note extends BaseItem {
 
 		// this.logger().debug('replaceResourceInternalToExternalLinks', 'options:', options, 'body:', body);
 
-		const resourceIds = await this.linkedResourceIds(body);
 		const Resource = this.getClass<typeof ResourceClass>('Resource');
+		const resources: ResourceEntity[] = await Resource.byIds(this.linkedItemIds(body));
 
-		for (let i = 0; i < resourceIds.length; i++) {
-			const id = resourceIds[i];
-			const resource = await Resource.load(id);
-			if (!resource) continue;
-
+		for (const resource of resources) {
 			const isImage = isImageMimeType(resource.mime);
 
 			// We add a timestamp parameter for images, so that when they
@@ -250,7 +246,7 @@ export default class Note extends BaseItem {
 			// A locked attachment is shown from its decrypted copy. The editor waits until it is ready.
 			const fullPath = isNoteLockEnabled() && resource.is_locked && NoteLockResourceCache.isReady(resource) ? NoteLockResourceCache.path(resource) : Resource.fullPath(resource);
 			const resourcePath = options.useAbsolutePaths ? toFileProtocolPath(fullPath) + timestampParam : Resource.relativePath(resource);
-			body = body.replace(new RegExp(`:/${id}`, 'gi'), markdownUtils.escapeLinkUrl(resourcePath));
+			body = body.replace(new RegExp(`:/${resource.id}`, 'gi'), markdownUtils.escapeLinkUrl(resourcePath));
 		}
 
 		// this.logger().debug('replaceResourceInternalToExternalLinks result', body);

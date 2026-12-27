@@ -8,6 +8,7 @@ import { ThemeAppearance } from '@joplin/lib/themes/type';
 export interface WhiteboardContextValue {
 	markupToHtml: (markupLanguage: MarkupLanguage, md: string, options?: MarkupToHtmlOptions)=> Promise<RenderResult>;
 	resourceInfos: ResourceInfos;
+	resourcesPending: boolean;
 	resourceDirectory: string;
 	themeId: number;
 	themeAppearance: ThemeAppearance;

@@ -26,6 +26,7 @@ const useRenderedMarkdown = (md: string, ctx: WhiteboardContextValue) => {
 			try {
 				const result = await ctx.markupToHtml(MarkupLanguage.Markdown, md, {
 					resourceInfos: ctx.resourceInfos,
+					resourcesPending: ctx.resourcesPending,
 				});
 				if (!cancelled) setHtml(stripUnsafeStyles(result?.html ?? ''));
 			} catch {

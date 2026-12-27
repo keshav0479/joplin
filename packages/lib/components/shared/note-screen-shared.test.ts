@@ -48,7 +48,6 @@ const makeComp = (note: NoteEntity, stateOverrides: Partial<BaseState> = {}): Ba
 			folder: null,
 			isLoading: false,
 			fromShare: false,
-			noteResources: {},
 			readOnly: false,
 			noteLastLoadTime: 0,
 			noteLockKey: null,
@@ -350,7 +349,6 @@ describe('note-screen-shared', () => {
 	});
 
 	it('should reload an encrypted note after decrypting it', async () => {
-		jest.spyOn(shared, 'attachedResources').mockResolvedValue({});
 		const encryptedNote = { id: 'note-id', encryption_cipher_text: 'cipher text', deleted_time: 0 };
 		const decryptedNote = { ...encryptedNote, encryption_cipher_text: '', title: 'Title', body: 'Body' };
 		const decryptStarted = deferred<void>();
@@ -376,7 +374,6 @@ describe('note-screen-shared', () => {
 		['the master key is not loaded', Object.assign(new Error('Master key is not loaded'), { code: 'masterKeyNotLoaded' })],
 		['decryption otherwise fails', new Error('Invalid ciphertext')],
 	])('should use the empty-note branch when %s', async (_description, error) => {
-		jest.spyOn(shared, 'attachedResources').mockResolvedValue({});
 		const encryptedNote = { id: 'note-id', encryption_cipher_text: 'cipher text' };
 		jest.spyOn(Note, 'load').mockResolvedValue(encryptedNote as never);
 		jest.spyOn(Note, 'decrypt').mockRejectedValue(error);

@@ -134,6 +134,8 @@ export interface RenderOptions {
 	settingValue?: (pluginId: string, key: string)=> unknown;
 
 	resources?: ResourceInfos;
+	// The resources are still loading, so it is not known yet which links are resources and which are notes.
+	resourcesPending?: boolean;
 
 	editPopupFiletypes?: string[];
 	createEditPopupSyntax?: string;

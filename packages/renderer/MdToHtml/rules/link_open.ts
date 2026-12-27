@@ -18,6 +18,7 @@ function plugin(markdownIt: MarkdownIt, ruleOptions: RuleOptions) {
 		const replacement = linkReplacement(href, {
 			title,
 			resources: ruleOptions.resources,
+			resourcesPending: ruleOptions.resourcesPending,
 			ResourceModel: ruleOptions.ResourceModel,
 			linkRenderingType: ruleOptions.linkRenderingType,
 			plainResourceRendering: ruleOptions.plainResourceRendering,

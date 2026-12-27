@@ -57,6 +57,7 @@ export interface RenderOptions {
 	themeId: number;
 	highlightedKeywords: string[];
 	resources: ResourceInfos;
+	resourcesPending?: boolean;
 	themeOverrides: Record<string, string|number>;
 
 	// If null, plugin assets will not be added to the document.

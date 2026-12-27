@@ -101,7 +101,7 @@ export default class HtmlToHtml implements MarkupRenderer {
 			html = htmlUtils.processImageTags(html, (data) => {
 				if (!data.src) return null;
 
-				const r = utils.imageReplacement(this.ResourceModel_, data, options.resources, this.resourceBaseUrl_, options.itemIdToUrl, options.postMessageSyntax);
+				const r = utils.imageReplacement(this.ResourceModel_, data, options.resources, this.resourceBaseUrl_, options.itemIdToUrl, options.postMessageSyntax, options.resourcesPending);
 				if (!r) return null;
 
 				if (typeof r === 'string') {
@@ -123,6 +123,7 @@ export default class HtmlToHtml implements MarkupRenderer {
 
 				const r = linkReplacement(data.href, {
 					resources: options.resources,
+					resourcesPending: options.resourcesPending,
 					ResourceModel: this.ResourceModel_,
 					postMessageSyntax: options.postMessageSyntax,
 					enableLongPress: options.enableLongPress,

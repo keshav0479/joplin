@@ -56,13 +56,16 @@ const useResolvedRef = (file: string): { resolved: ResolvedItem | null; refetch:
 	const [refetchCount, setRefetchCount] = useState(0);
 	const lastLoadedFileRef = useRef<string | null>(null);
 
-	// Locked cards need to switch between the message and the body when the session changes.
+	// Locked cards need to switch between the message and the body when the session changes, and the locked attachments
+	// of a linked note are shown once they are decrypted.
 	useEffect(() => {
 		if (!isNoteLockEnabled()) return undefined;
-		const onSessionChange = () => setRefetchCount(c => c + 1);
-		eventManager.on(EventName.NoteLockSessionChange, onSessionChange);
+		const onNoteLockChange = () => setRefetchCount(c => c + 1);
+		eventManager.on(EventName.NoteLockSessionChange, onNoteLockChange);
+		eventManager.on(EventName.NoteLockResourceDecrypted, onNoteLockChange);
 		return () => {
-			eventManager.off(EventName.NoteLockSessionChange, onSessionChange);
+			eventManager.off(EventName.NoteLockSessionChange, onNoteLockChange);
+			eventManager.off(EventName.NoteLockResourceDecrypted, onNoteLockChange);
 		};
 	}, []);
 

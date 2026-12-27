@@ -1578,6 +1578,7 @@ packages/lib/hooks/dom/useDocument.js
 packages/lib/hooks/plugins/usePlugin.js
 packages/lib/hooks/plugins/useVisiblePluginEditorViewIds.js
 packages/lib/hooks/useAsyncEffect.js
+packages/lib/hooks/useAttachedResources.js
 packages/lib/hooks/useElementSize.js
 packages/lib/hooks/useEventListener.js
 packages/lib/hooks/useNowEffect.test.js
@@ -2189,6 +2190,8 @@ packages/lib/urlUtils.test.js
 packages/lib/urlUtils.js
 packages/lib/utils/ActionLogger.test.js
 packages/lib/utils/ActionLogger.js
+packages/lib/utils/AttachedResourcesLoader.test.js
+packages/lib/utils/AttachedResourcesLoader.js
 packages/lib/utils/attachedResources.js
 packages/lib/utils/compactCss.test.js
 packages/lib/utils/compactCss.js
@@ -2273,6 +2276,7 @@ packages/react-native-saf-x/src/index.js
 packages/renderer/HtmlToHtml.test.js
 packages/renderer/HtmlToHtml.js
 packages/renderer/InMemoryCache.js
+packages/renderer/MarkupToHtml.test.js
 packages/renderer/MarkupToHtml.js
 packages/renderer/MdToHtml.js
 packages/renderer/MdToHtml/createEventHandlingAttrs.test.js

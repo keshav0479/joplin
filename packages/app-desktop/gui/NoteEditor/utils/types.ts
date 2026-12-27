@@ -146,6 +146,7 @@ export interface NoteBodyEditorProps {
 	tabMovesFocus: boolean;
 	enableTextPatterns: boolean;
 	resourceInfos: ResourceInfos;
+	resourcesPending: boolean;
 	resourceDirectory: string;
 	locale: string;
 	onDrop: DropHandler;

@@ -37,7 +37,9 @@ import shared, { BaseNoteScreenComponent, Props as BaseProps, ScheduleSaveOption
 import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import { attachmentLockMismatchMessage } from '@joplin/lib/services/noteLock/toggleAttachmentLock';
 import type { AttachedResources } from '@joplin/lib/utils/attachedResources';
+import AttachedResourcesLoader from '@joplin/lib/utils/AttachedResourcesLoader';
 import JoplinIconButton from '../../IconButton';
+import type { NoteLockNoteEntity } from '@joplin/lib/services/noteLock/NoteLockNote';
 import NoteLockSession from '@joplin/lib/services/noteLock/NoteLockSession';
 import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
 import NoteLockKey, { DecryptedNoteLockKey } from '@joplin/lib/services/noteLock/NoteLockKey';
@@ -66,7 +68,6 @@ import { PluginHtmlContents, PluginStates, utils as pluginUtils } from '@joplin/
 import debounce from '../../../utils/debounce';
 import { blur, focus } from '@joplin/lib/utils/focusHandler';
 import CommandService, { RegisteredRuntime } from '@joplin/lib/services/CommandService';
-import { ResourceInfo } from '../../NoteBodyViewer/hooks/useRerenderHandler';
 import getImageDimensions from '../../../utils/image/getImageDimensions';
 import resizeImage from '../../../utils/image/resizeImage';
 import { CameraResult } from '../../CameraView/types';
@@ -105,15 +106,18 @@ import TextWrapCalculator from '../Notes/TextWrapCalculator';
 import SearchEngine from '@joplin/lib/services/search/SearchEngine';
 import { ALL_NOTES_FILTER_ID } from '@joplin/lib/reserved-ids';
 import { MenuOptionStyle, MenuOptionButton } from '../../BottomDrawerMenu';
-import noteLockResourceInfos from '@joplin/lib/services/noteLock/noteLockResourceInfos';
 
 const emptyArray: never[] = [];
+const noResources: AttachedResources = {};
 
 const logger = Logger.create('screens/Note');
 
 // The screen remounts per note, so the next note waits here for the note being left to save and, with auto lock, for
 // the session to lock and its decrypted attachments to be removed.
 let noteLeaving: Promise<void> = Promise.resolve();
+
+// A locked note that is not decrypted has no text to show attachments for.
+const shownNoteId = (note: NoteLockNoteEntity) => (isNoteLockEnabled() && note.is_locked && !note.isDecrypted ? '' : note.id);
 
 interface InsertTextOptions {
 	newLine?: boolean;
@@ -178,7 +182,10 @@ interface State {
 	showAudioRecorder: boolean;
 	imageEditorResource: ResourceEntity;
 	imageEditorResourceFilepath: string;
-	noteResources: Record<string, ResourceInfo>;
+	noteResources: AttachedResources;
+	// The note that they are for. Until they are loaded, that is not the note shown.
+	noteResourcesNoteId: string;
+	noteLockMismatch: boolean;
 	newAndNoTitleChangeNoteId: boolean|null;
 	noteLastLoadTime: number;
 	noteLockKey: DecryptedNoteLockKey|null;
@@ -216,7 +223,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 	private backHandler: ()=> Promise<boolean>;
 	private undoRedoService_: UndoRedoService;
 	private noteTagDialog_closeRequested: ()=> void;
-	private refreshResource: (resource: ResourceEntity, noteBody?: string)=> Promise<void>;
+	private resourcesLoader_: AttachedResourcesLoader|null = null;
 	private selection: SelectionRange;
 	private menuOptionsCache_: Record<string, MenuOption[]>;
 	private focusUpdateIID_: ReturnType<typeof setTimeout> | null;
@@ -259,6 +266,8 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 			searchVisible: false,
 			imageEditorResource: null,
 			noteResources: {},
+			noteResourcesNoteId: '',
+			noteLockMismatch: false,
 			imageEditorResourceFilepath: null,
 			newAndNoTitleChangeNoteId: null,
 			noteLastLoadTime: Date.now(),
@@ -358,18 +367,6 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 
 		this.noteTagDialog_closeRequested = () => {
 			this.setState({ noteTagDialogShown: false });
-		};
-
-		this.refreshResource = async (resource: ResourceEntity, noteBody: string = null) => {
-			if (noteBody === null && this.state.note && this.state.note.body) noteBody = this.state.note.body;
-			if (noteBody === null) return;
-
-			const resourceIds = await Note.linkedResourceIds(noteBody);
-			if (resourceIds.indexOf(resource.id) >= 0) {
-				shared.clearResourceCache();
-				const attachedResources = noteLockResourceInfos(await shared.attachedResources(noteBody), !!this.state.note?.is_locked);
-				this.setState({ noteResources: attachedResources });
-			}
 		};
 
 		this.cameraView_onPhoto = this.cameraView_onPhoto.bind(this);
@@ -662,9 +659,6 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		BackButtonService.addHandler(this.backHandler);
 		NavService.addHandler(this.navHandler);
 
-		shared.clearResourceCache();
-		shared.installResourceHandling(this.refreshResource);
-
 		if (isNoteLockEnabled()) eventManager.on(EventName.NoteLockNoteStateChange, this.noteLockNoteStateChange_);
 
 		if (isNoteLockEnabled()) {
@@ -834,20 +828,32 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 			this.emitEditorPluginUpdate_();
 		}
 
+		this.updateResources_(prevState);
+
 		// Unlocking loads the note the panel was blocking; locking drops its plaintext. Unsaved
 		// changes (e.g. a just-enabled lock state) keep the editor and their pending save.
 		if (isNoteLockEnabled() && prevProps.noteLockSessionUnlocked !== this.props.noteLockSessionUnlocked && this.state.note?.is_locked && !this.isModified()) {
 			void this.reloadNoteAndUpdateRefreshKey(this.props.noteLockSessionUnlocked);
-		} else if (isNoteLockEnabled() && (prevProps.noteLockSessionUnlocked !== this.props.noteLockSessionUnlocked || lockStateChanged) && this.state.note?.body) {
-			// Locked attachments of a note that is not locked switch between the placeholder and the decrypted copy. The
-			// padlocks also follow the note's own lock, which leaves the attachments other notes share as they are.
-			void (async () => {
-				this.setState({ noteResources: noteLockResourceInfos(await shared.attachedResources(this.state.note.body), !!this.state.note.is_locked) });
-			})();
 		}
 
 		if (prevState.multiline !== this.state.multiline && this.titleTextFieldRef.current) {
 			focus('Note::focusUpdate::title', this.titleTextFieldRef.current);
+		}
+	}
+
+	private updateResources_(prevState: State) {
+		const { body, is_locked: isLocked } = this.state.note;
+		const id = shownNoteId(this.state.note);
+		const idChanged = shownNoteId(prevState.note) !== id;
+		if (idChanged) {
+			this.resourcesLoader_?.destroy();
+			this.resourcesLoader_ = new AttachedResourcesLoader(noteResources => {
+				const noteLockMismatch = Object.values(noteResources).some(info => info.noteLock?.mismatch);
+				this.setState({ noteResources, noteResourcesNoteId: id, noteLockMismatch });
+			});
+		}
+		if (idChanged || prevState.note.body !== body || prevState.note.is_locked !== isLocked) {
+			this.resourcesLoader_?.update(body, !!isLocked);
 		}
 	}
 
@@ -857,7 +863,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		BackButtonService.removeHandler(this.backHandler);
 		NavService.removeHandler(this.navHandler);
 
-		shared.uninstallResourceHandling(this.refreshResource);
+		this.resourcesLoader_?.destroy();
 
 		if (isNoteLockEnabled()) eventManager.off(EventName.NoteLockNoteStateChange, this.noteLockNoteStateChange_);
 
@@ -1224,8 +1230,6 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		const resourceTag = Resource.markupTag(resource, this.state.note.markup_language);
 		const newNote = await this.insertText(resourceTag, { newLine: true });
 
-		void this.refreshResource(resource, newNote.body);
-
 		this.scheduleSave({ ...this.state, note: newNote });
 
 		return resource;
@@ -1286,13 +1290,11 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 			const tempFilePath = join(Setting.value('tempDir'), uuid.createNano());
 			await shim.fsDriver().writeFile(tempFilePath, svgData, 'utf8');
 
-			resource = await Resource.updateResourceBlobContent(
+			await Resource.updateResourceBlobContent(
 				resource.id,
 				tempFilePath,
 			);
 			await shim.fsDriver().remove(tempFilePath);
-
-			await this.refreshResource(resource);
 		}
 	}
 
@@ -1305,6 +1307,11 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 	};
 
 	private drawPicture_onPress = async () => {
+		// The first save locks the drawing with the note, so the next ones would be lost.
+		if (isNoteLockEnabled() && this.state.note.is_locked) {
+			await this.props.dialogs.error(_('A drawing cannot be created in a locked note'));
+			return;
+		}
 		logger.info('Showing image editor...');
 		this.setState({
 			showImageEditor: true,
@@ -1316,7 +1323,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 	private async editDrawing(item: BaseItem) {
 		// The drawing would be saved back as a plain file over the encrypted one.
 		if (isNoteLockEnabled() && (item as ResourceEntity).is_locked) {
-			await this.props.dialogs.error(_('A locked drawing cannot be edited.'));
+			await this.props.dialogs.error(_('A drawing cannot be edited in a locked note'));
 			return;
 		}
 		const filePath = Resource.fullPath(item);
@@ -2130,6 +2137,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		// captured key. An undecryptable note has no plaintext to edit, so it always keeps the panel.
 		const noteLockPanelVisible = isNoteLockEnabled() && !!note.is_locked && (!this.props.noteLockSessionUnlocked || !this.state.noteLockKey) && (!this.isModified() || this.state.noteLockUndecryptable);
 
+		const resourcesPending = !!note.body && this.state.noteResourcesNoteId !== shownNoteId(note);
 		let bodyComponent = null;
 
 		if (noteLockPanelVisible) {
@@ -2152,7 +2160,8 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 							paddingBottom={150}
 							noteBody={note.body}
 							noteMarkupLanguage={note.markup_language}
-							noteResources={this.state.noteResources}
+							noteResources={resourcesPending ? noResources : this.state.noteResources}
+							noteResourcesPending={resourcesPending}
 							highlightedKeywords={keywords}
 							noteHash={this.props.noteHash}
 							onCheckboxChange={this.onBodyViewerCheckboxChange}
@@ -2199,7 +2208,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 							// paddingBottom={ (Platform.OS === 'ios' ? 40 : 0) as any}
 						/>
 					);
-				} else {
+				} else if (!resourcesPending) { // The editors do not have placeholders, which could end up in the note.
 					const editorStyle = this.styles().bodyTextInput;
 					const globalSearch = SearchEngine.instance().createQueryFromTerms(this.props.highlightedWords);
 
@@ -2260,8 +2269,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 				style={{ width: 30, height: 30, alignSelf: 'center' }}
 			/>;
 
-		const noteLockMismatch = isNoteLockEnabled() && Object.values(this.state.noteResources as AttachedResources).some(info => info.noteLock?.mismatch);
-		const noteLockWarning = !noteLockMismatch ? null :
+		const noteLockWarning = !this.state.noteLockMismatch ? null :
 			<JoplinIconButton
 				themeId={this.props.themeId}
 				iconName='ionicon warning-outline'

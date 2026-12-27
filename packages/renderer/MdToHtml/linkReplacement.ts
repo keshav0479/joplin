@@ -10,6 +10,7 @@ const { getClassNameForMimeType } = require('font-awesome-filetypes');
 export interface Options {
 	title?: string;
 	resources?: ResourceInfos;
+	resourcesPending?: boolean;
 	ResourceModel?: OptionsResourceModel;
 	linkRenderingType?: LinkRenderingType;
 	plainResourceRendering?: boolean;
@@ -51,7 +52,7 @@ export default function(href: string, options: Options = null): LinkReplacementR
 		resourceId = resourceHrefInfo.itemId;
 
 		const result = options.resources[resourceId];
-		const resourceStatus = utils.resourceStatus(options.ResourceModel, result);
+		const resourceStatus = options.resourcesPending ? 'pending' : utils.resourceStatus(options.ResourceModel, result);
 
 		if (result && result.item) {
 			if (!title) title = result.item.title;
@@ -59,12 +60,12 @@ export default function(href: string, options: Options = null): LinkReplacementR
 			resource = result.item;
 		}
 
-		if (result && resourceStatus !== 'ready' && !options.plainResourceRendering) {
+		if ((result || options.resourcesPending) && resourceStatus !== 'ready' && !options.plainResourceRendering) {
 			const icon = utils.resourceStatusFile(resourceStatus);
 
 			return {
 				resourceReady: false,
-				html: `<a class="not-loaded-resource resource-status-${resourceStatus}${result.noteLock?.mismatch ? ' note-lock-mismatch' : ''}" data-resource-id="${resourceId}"${resourceStatus === 'locked' ? ` onclick='${htmlentities(utils.lockedPlaceholderClickJs(result, options.postMessageSyntax, resourceId))}'` : ''}>` + `<img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/>${utils.noteLockIndicator(result, resourceId, options.postMessageSyntax)}`,
+				html: `<a class="not-loaded-resource resource-status-${resourceStatus}${result?.noteLock?.mismatch ? ' note-lock-mismatch' : ''}" data-resource-id="${resourceId}"${resourceStatus === 'locked' ? ` onclick='${htmlentities(utils.lockedPlaceholderClickJs(result, options.postMessageSyntax, resourceId))}'` : ''}>` + `<img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/>${utils.noteLockIndicator(result, resourceId, options.postMessageSyntax)}`,
 				resource,
 				resourceFullPath: null,
 			};

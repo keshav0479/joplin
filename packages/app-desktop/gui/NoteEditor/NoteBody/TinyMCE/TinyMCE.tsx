@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useState, useEffect, useCallback, useContext, useRef, forwardRef, useImperativeHandle, useMemo, Ref } from 'react';
 import { ScrollOptions, ScrollOptionTypes, EditorCommand, NoteBodyEditorProps, ResourceInfos, HtmlToMarkdownHandler, ScrollToTextValue, NoteBodyEditorRef } from '../../utils/types';
 import { resourcesStatus, commandAttachFileToBody, getResourcesFromPasteEvent, processPastedHtml } from '../../utils/resourceHandling';
-import attachedResources from '@joplin/lib/utils/attachedResources';
+import { attachedResourcesByIds } from '@joplin/lib/utils/attachedResources';
 import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import useScroll from './utils/useScroll';
 import styles_ from './styles';
@@ -19,6 +19,7 @@ import { copyHtmlToClipboard, htmlToClipboardData } from '../../utils/clipboardU
 import shim from '@joplin/lib/shim';
 import { MarkupLanguage, MarkupToHtml } from '@joplin/renderer';
 import BaseItem from '@joplin/lib/models/BaseItem';
+import Note from '@joplin/lib/models/Note';
 import setupToolbarButtons from './utils/setupToolbarButtons';
 import { plainTextToHtml } from '@joplin/lib/htmlUtils';
 import { themeStyle } from '@joplin/lib/theme';
@@ -660,10 +661,17 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 	// Enable or disable the editor
 	// -----------------------------------------------------------------------------------------
 
+	const [shownNoteId, setShownNoteId] = useState('');
+	const attachmentsStatus = resourcesStatus(props.resourceInfos);
+	// An attachment added to a locked note gets locked, then decrypted to be shown again. The note stays on screen
+	// meanwhile, since it is being edited.
+	const canShowNote = attachmentsStatus === 'ready' || (attachmentsStatus === 'decrypting' && shownNoteId === props.noteId);
+
 	useEffect(() => {
 		if (!editor) return;
-		editor.mode.set(props.disabled ? 'readonly' : 'design');
-	}, [editor, props.disabled]);
+		// Until the note is shown, the editor still has the previous one.
+		editor.mode.set(props.disabled || shownNoteId !== props.noteId ? 'readonly' : 'design');
+	}, [editor, props.disabled, shownNoteId, props.noteId]);
 
 	useEffect(() => {
 		// So that the plugin buttons follow the lock.
@@ -1076,11 +1084,10 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 
 		if (keys1.length !== keys2.length) return false;
 
-		// The attachedResources() call that generates the ResourceInfos object
-		// uses cache for the resource objects, so we can use strict equality
-		// for comparison.
+		// The same objects are used for as long as an attachment does not change,
+		// except for the locked ones and those just added to the note.
 		for (const k of keys1) {
-			if (ri1[k] !== ri2[k]) return false;
+			if (ri1[k] !== ri2[k] && JSON.stringify(ri1[k]) !== JSON.stringify(ri2[k])) return false;
 		}
 
 		return true;
@@ -1100,10 +1107,17 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 	useEffect(() => {
 		if (!editor) return () => {};
 
-		if (resourcesStatus(props.resourceInfos) !== 'ready') {
+		if (!canShowNote) {
+			// Otherwise what was just typed would be saved from the emptied editor, as an empty note.
+			if (isNoteLockEnabled()) void execOnChangeEvent();
 			editor.setContent('');
+			setShownNoteId('');
+			// The next note shown has to be loaded, even if it is the one that was shown before.
+			lastNoteIdRef.current = '';
 			return () => {};
 		}
+
+		if (props.resourcesPending || attachmentsStatus !== 'ready') return () => {};
 
 		let cancelled = false;
 
@@ -1135,6 +1149,8 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 					}),
 				);
 				if (cancelled) return;
+				// Only the attachments changed, and what was typed meanwhile is not saved yet. Saving it runs this again.
+				if (isNoteLockEnabled() && nextOnChangeEventInfo.current && !differentNoteId && !differentContent) return;
 
 				// Use an offset bookmark -- the default bookmark type is not preserved after unloading
 				// and reloading the editor.
@@ -1160,6 +1176,7 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 				].join('\n');
 				editor.setContent(htmlAndCss);
 				lastNoteIdRef.current = props.noteId;
+				setShownNoteId(props.noteId);
 
 				if (lastOnChangeEventInfo.current.contentKey !== props.contentKey) {
 					// Need to clear UndoManager to avoid this problem:
@@ -1213,7 +1230,7 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 			cancelled = true;
 		};
 		// eslint-disable-next-line @seiyab/react-hooks/exhaustive-deps -- Old code before rule was applied
-	}, [editor, props.noteId, props.themeId, props.markupToHtml, props.allAssets, props.content, props.resourceInfos, props.contentKey, props.contentMarkupLanguage, props.whiteBackgroundNoteRendering]);
+	}, [editor, props.noteId, props.themeId, props.markupToHtml, props.allAssets, props.content, props.resourceInfos, props.resourcesPending, props.contentKey, props.contentMarkupLanguage, props.whiteBackgroundNoteRendering]);
 
 	useEffect(() => {
 		if (!editor) return () => {};
@@ -1290,7 +1307,15 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 		const contentMd = await prop_htmlToMarkdownRef.current(info.contentMarkupLanguage, info.editor.getContent(), info.contentOriginalCss);
 
 		lastOnChangeEventInfo.current.content = contentMd;
-		lastOnChangeEventInfo.current.resourceInfos = await attachedResources(contentMd);
+		// Only the attachments added by the edit are loaded. If the others were different, the note would be reloaded after
+		// each edit, which loses what is typed meanwhile.
+		const shownInfos = lastOnChangeEventInfo.current.resourceInfos ?? {};
+		const linkedIds = Note.linkedItemIds(contentMd);
+		const resourceInfos: ResourceInfos = await attachedResourcesByIds(linkedIds.filter(id => !shownInfos[id]));
+		for (const id of linkedIds) {
+			if (shownInfos[id]) resourceInfos[id] = shownInfos[id];
+		}
+		lastOnChangeEventInfo.current.resourceInfos = resourceInfos;
 		if (info.editorNoteReloadTimeRequest !== editorNoteReloadTimeRequestRef.current) return;
 
 		props_onChangeRef.current({
@@ -1318,6 +1343,9 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 		if (!editor) return () => {};
 
 		function onChangeHandler() {
+			// A command from the menu still gets here, while the editor is empty or still has the previous note.
+			if (editor.mode.get() === 'readonly') return;
+
 			// First this component notifies the parent that a change is going to happen.
 			// Then the actual onChange event is fired after a timeout or when this
 			// component gets unmounted.
@@ -1700,13 +1728,12 @@ const TinyMCE = (props: NoteBodyEditorProps, ref: Ref<NoteBodyEditorRef>) => {
 	// Currently we don't handle resource "auto" and "manual" mode with TinyMCE
 	// as it is quite complex and probably rarely used.
 	function renderDisabledOverlay() {
-		const status = resourcesStatus(props.resourceInfos);
-		if (status === 'ready' && !draggingStarted) return null;
+		if (canShowNote && !draggingStarted) return null;
 
 		const theme = themeStyle(props.themeId);
 
 		const message = draggingStarted ? _('Drop notes or files here') : _('Please wait for all attachments to be downloaded and decrypted. You may also switch to %s to edit the note.', _('Code View'));
-		const statusComp = draggingStarted ? null : <p style={theme.textStyleMinor}>{`Status: ${status}`}</p>;
+		const statusComp = draggingStarted ? null : <p style={theme.textStyleMinor}>{`Status: ${attachmentsStatus}`}</p>;
 		return (
 			<div style={styles.disabledOverlay}>
 				<p style={theme.textStyle}>{message}</p>

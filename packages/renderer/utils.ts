@@ -124,6 +124,7 @@ export const resourceStatusFile = function(status: string) {
 	if (status === 'downloading') return loaderImage();
 	if (status === 'encrypted') return loaderImage();
 	if (status === 'decrypting') return loaderImage();
+	if (status === 'pending') return loaderImage();
 	if (status === 'locked') return lockedImage();
 	if (status === 'error') return errorImage();
 
@@ -187,7 +188,7 @@ type ImageMarkupData = {
 	title: string;
 }|{ src: string; before: string; after: string };
 
-export const imageReplacement = function(ResourceModel: OptionsResourceModel, markup: ImageMarkupData, resources: ResourceInfos, resourceBaseUrl: string, itemIdToUrl: ItemIdToUrlHandler = null, postMessageSyntax: string = null) {
+export const imageReplacement = function(ResourceModel: OptionsResourceModel, markup: ImageMarkupData, resources: ResourceInfos, resourceBaseUrl: string, itemIdToUrl: ItemIdToUrlHandler = null, postMessageSyntax: string = null, resourcesPending = false) {
 	if (!ResourceModel || !resources) return null;
 
 	const src = markup.src;
@@ -196,7 +197,7 @@ export const imageReplacement = function(ResourceModel: OptionsResourceModel, ma
 	const resourceId = ResourceModel.urlToId(src);
 	const result = resources[resourceId];
 	const resource = result ? result.item : null;
-	const status = resourceStatus(ResourceModel, result);
+	const status = resourcesPending ? 'pending' : resourceStatus(ResourceModel, result);
 
 	if (status !== 'ready') {
 		const icon = resourceStatusImage(status);

@@ -162,6 +162,7 @@ export interface RuleOptions {
 	ResourceModel: OptionsResourceModel;
 	resourceBaseUrl: string;
 	resources: ResourceInfos; // resourceId: Resource
+	resourcesPending?: boolean;
 
 	// Used by checkboxes to specify how it should be rendered
 	checkboxRenderingType?: number;

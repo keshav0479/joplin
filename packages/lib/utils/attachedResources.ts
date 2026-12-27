@@ -1,21 +1,15 @@
-import BaseModel from '../BaseModel';
 import Note from '../models/Note';
 import Resource from '../models/Resource';
 import ResourceLocalState from '../models/ResourceLocalState';
-import { ResourceEntity } from '../services/database/types';
-
-let resourceCache_: AttachedResources = {};
-
-export function clearResourceCache() {
-	resourceCache_ = {};
-}
+import { ResourceEntity, ResourceLocalStateEntity } from '../services/database/types';
 
 interface AttachedResource {
 	item: ResourceEntity;
-	localState: ResourceLocalState;
+	localState: ResourceLocalStateEntity;
 	noteLock?: {
 		path?: string;
 		sessionLocked?: boolean;
+		failed?: boolean;
 		mismatch?: boolean;
 	};
 }
@@ -23,30 +17,16 @@ export interface AttachedResources {
 	[id: string]: AttachedResource;
 }
 
-export default async function attachedResources(noteBody: string): Promise<AttachedResources> {
-	if (!noteBody) return {};
-	const resourceIds = await Note.linkedItemIdsByType(BaseModel.TYPE_RESOURCE, noteBody);
+// IDs that are not those of a resource, such as those of note links, are left out.
+export const attachedResourcesByIds = async (ids: string[]): Promise<AttachedResources> => {
+	const resources: ResourceEntity[] = await Resource.byIds(ids);
+	const localStates = await ResourceLocalState.byResourceIds(resources.map(r => r.id));
 
 	const output: AttachedResources = {};
-	for (let i = 0; i < resourceIds.length; i++) {
-		const id = resourceIds[i];
-
-		if (resourceCache_[id]) {
-			output[id] = resourceCache_[id];
-		} else {
-			const resource = await Resource.load(id);
-			const localState = await Resource.localState(resource);
-
-			const o = {
-				item: resource,
-				localState: localState,
-			};
-
-			// eslint-disable-next-line require-atomic-updates
-			resourceCache_[id] = o;
-			output[id] = o;
-		}
-	}
-
+	for (const resource of resources) output[resource.id] = { item: resource, localState: localStates[resource.id] };
 	return output;
+};
+
+export default async function attachedResources(noteBody: string): Promise<AttachedResources> {
+	return attachedResourcesByIds(Note.linkedItemIds(noteBody));
 }
