@@ -23,6 +23,7 @@ interface Props {
 
 	highlightedKeywords: string[];
 	noteResources: Record<string, ResourceInfo>;
+	noteResourcesPending: boolean;
 	noteHash: string;
 	initialScrollPercent: number|undefined;
 
@@ -100,7 +101,7 @@ const useRerenderHandler = (props: Props) => {
 	// below logic rely on this.
 	const effectDependencies = [
 		props.noteBody, props.noteMarkupLanguage, props.renderer, props.highlightedKeywords,
-		props.noteHash, props.noteResources, props.themeId, props.paddingBottom, resourceDownloadRerenderCounter,
+		props.noteHash, props.noteResources, props.noteResourcesPending, props.themeId, props.paddingBottom, resourceDownloadRerenderCounter,
 		props.fontSize, props.showNoteLinkIcon,
 	];
 	const previousDeps = usePrevious(effectDependencies, []);
@@ -131,6 +132,7 @@ const useRerenderHandler = (props: Props) => {
 			},
 			highlightedKeywords: props.highlightedKeywords,
 			resources: props.noteResources,
+			resourcesPending: props.noteResourcesPending,
 			pluginAssetContainerSelector: '#joplin-container-pluginAssetsContainer',
 			removeUnusedPluginAssets: true,
 

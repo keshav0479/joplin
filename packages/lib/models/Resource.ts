@@ -27,6 +27,7 @@ import { unique } from '../array';
 import ActionLogger from '../utils/ActionLogger';
 import isSqliteSyntaxError from '../services/database/isSqliteSyntaxError';
 import { internalUrl, isResourceUrl, isSupportedImageMimeType, resourceFilename, resourceFullPath, resourcePathToId, resourceRelativePath, resourceUrlToId } from './utils/resourceUtils';
+import isNoteLockEnabled from '../services/noteLock/isNoteLockEnabled';
 import mustConfirmPlaintextUploads from '../services/synchronizer/utils/mustConfirmPlaintextUploads';
 
 export const resourceOcrStatusToString = (status: ResourceOcrStatus) => {
@@ -425,6 +426,10 @@ export default class Resource extends BaseItem {
 		return r ? r.total : 0;
 	}
 
+	public static async hasLockedResources() {
+		return !!(await this.db().selectOne('SELECT 1 FROM resources WHERE is_locked = 1 LIMIT 1'));
+	}
+
 	public static fetchStatusToLabel(status: number) {
 		if (status === Resource.FETCH_STATUS_IDLE) return _('Not downloaded');
 		if (status === Resource.FETCH_STATUS_STARTED) return _('Downloading');
@@ -436,6 +441,8 @@ export default class Resource extends BaseItem {
 	public static async updateResourceBlobContent(resourceId: string, newBlobFilePath: string) {
 		const resource = await Resource.load(resourceId);
 		await this.requireIsReady(resource);
+		// A plain file written under is_locked = 1 would leave the row and the file out of sync.
+		if (isNoteLockEnabled() && resource.is_locked) throw new Error('Cannot update the file of a locked attachment');
 
 		const fileStat = await this.fsDriver().stat(newBlobFilePath);
 
@@ -548,6 +555,7 @@ export default class Resource extends BaseItem {
 				WHERE
 					(ocr_status = ? OR ocr_status = ? OR ocr_status = ?) AND
 					encryption_applied = 0 AND
+					is_locked = 0 AND
 					mime IN ('${supportedMimeTypes.join('\',\'')}')
 			`,
 			params: [
@@ -652,6 +660,10 @@ export default class Resource extends BaseItem {
 		}
 	}
 
+	public static async removeFromSearchIndex(resourceId: string) {
+		await this.db().exec('DELETE FROM items_normalized WHERE item_id = ? AND item_type = ?', [resourceId, this.modelType()]);
+	}
+
 	public static async noteResources(options: NoteResourceQueryOptions = {}): Promise<NoteResourceQueryResult> {
 		const limit = options.limit ? Math.max(1, options.limit) : 50;
 		const offset = options.offset ? Math.max(0, options.offset) : 0;
@@ -670,7 +682,7 @@ export default class Resource extends BaseItem {
 		const orderDirection = sortDirection.toUpperCase();
 		const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : '';
 		const sql = `
-			SELECT id, title, size, file_extension, mime
+			SELECT id, title, size, file_extension, mime, is_locked
 			FROM resources
 			${whereSql}
 			ORDER BY ${orderBy} ${orderDirection}, id ASC

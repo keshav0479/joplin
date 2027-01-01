@@ -1,4 +1,4 @@
-import htmlUtils from './htmlUtils';
+import htmlUtils, { attributesHtml } from './htmlUtils';
 import linkReplacement from './MdToHtml/linkReplacement';
 import * as utils from './utils';
 import InMemoryCache from './InMemoryCache';
@@ -101,7 +101,7 @@ export default class HtmlToHtml implements MarkupRenderer {
 			html = htmlUtils.processImageTags(html, (data) => {
 				if (!data.src) return null;
 
-				const r = utils.imageReplacement(this.ResourceModel_, data, options.resources, this.resourceBaseUrl_, options.itemIdToUrl);
+				const r = utils.imageReplacement(this.ResourceModel_, data, options.resources, this.resourceBaseUrl_, options.itemIdToUrl, options.postMessageSyntax, options.resourcesPending);
 				if (!r) return null;
 
 				if (typeof r === 'string') {
@@ -110,9 +110,10 @@ export default class HtmlToHtml implements MarkupRenderer {
 						html: r,
 					};
 				} else {
+					const resourceId = r['data-resource-id'];
 					return {
-						type: 'setAttributes',
-						attrs: r,
+						type: 'replaceElement',
+						html: utils.withNoteLockIndicator(`<img${data.before}${attributesHtml(r)}${data.after}>`, options.resources[resourceId], resourceId, options.postMessageSyntax),
 					};
 				}
 			});
@@ -122,6 +123,7 @@ export default class HtmlToHtml implements MarkupRenderer {
 
 				const r = linkReplacement(data.href, {
 					resources: options.resources,
+					resourcesPending: options.resourcesPending,
 					ResourceModel: this.ResourceModel_,
 					postMessageSyntax: options.postMessageSyntax,
 					enableLongPress: options.enableLongPress,

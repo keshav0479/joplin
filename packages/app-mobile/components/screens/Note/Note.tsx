@@ -35,7 +35,13 @@ import { BaseScreenComponent } from '../../base-screen';
 import { themeStyle, editorFont } from '../../global-style';
 import shared, { BaseNoteScreenComponent, Props as BaseProps, ScheduleSaveOptions } from '@joplin/lib/components/shared/note-screen-shared';
 import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
+import { attachmentLockMismatchMessage } from '@joplin/lib/services/noteLock/toggleAttachmentLock';
+import type { AttachedResources } from '@joplin/lib/utils/attachedResources';
+import AttachedResourcesLoader from '@joplin/lib/utils/AttachedResourcesLoader';
+import JoplinIconButton from '../../IconButton';
+import type { NoteLockNoteEntity } from '@joplin/lib/services/noteLock/NoteLockNote';
 import NoteLockSession from '@joplin/lib/services/noteLock/NoteLockSession';
+import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
 import NoteLockKey, { DecryptedNoteLockKey } from '@joplin/lib/services/noteLock/NoteLockKey';
 import NoteLockNote from '@joplin/lib/services/noteLock/NoteLockNote';
 import { disableNoteLock, enableNoteLock } from '@joplin/lib/services/noteLock/setNoteLockState';
@@ -62,7 +68,6 @@ import { PluginHtmlContents, PluginStates, utils as pluginUtils } from '@joplin/
 import debounce from '../../../utils/debounce';
 import { blur, focus } from '@joplin/lib/utils/focusHandler';
 import CommandService, { RegisteredRuntime } from '@joplin/lib/services/CommandService';
-import { ResourceInfo } from '../../NoteBodyViewer/hooks/useRerenderHandler';
 import getImageDimensions from '../../../utils/image/getImageDimensions';
 import resizeImage from '../../../utils/image/resizeImage';
 import { CameraResult } from '../../CameraView/types';
@@ -103,8 +108,16 @@ import { ALL_NOTES_FILTER_ID } from '@joplin/lib/reserved-ids';
 import { MenuOptionStyle, MenuOptionButton } from '../../BottomDrawerMenu';
 
 const emptyArray: never[] = [];
+const noResources: AttachedResources = {};
 
 const logger = Logger.create('screens/Note');
+
+// The screen remounts per note, so the next note waits here for the note being left to save and, with auto lock, for
+// the session to lock and its decrypted attachments to be removed.
+let noteLeaving: Promise<void> = Promise.resolve();
+
+// A locked note that is not decrypted has no text to show attachments for.
+const shownNoteId = (note: NoteLockNoteEntity) => (isNoteLockEnabled() && note.is_locked && !note.isDecrypted ? '' : note.id);
 
 interface InsertTextOptions {
 	newLine?: boolean;
@@ -169,7 +182,10 @@ interface State {
 	showAudioRecorder: boolean;
 	imageEditorResource: ResourceEntity;
 	imageEditorResourceFilepath: string;
-	noteResources: Record<string, ResourceInfo>;
+	noteResources: AttachedResources;
+	// The note that they are for. Until they are loaded, that is not the note shown.
+	noteResourcesNoteId: string;
+	noteLockMismatch: boolean;
 	newAndNoTitleChangeNoteId: boolean|null;
 	noteLastLoadTime: number;
 	noteLockKey: DecryptedNoteLockKey|null;
@@ -207,7 +223,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 	private backHandler: ()=> Promise<boolean>;
 	private undoRedoService_: UndoRedoService;
 	private noteTagDialog_closeRequested: ()=> void;
-	private refreshResource: (resource: ResourceEntity, noteBody?: string)=> Promise<void>;
+	private resourcesLoader_: AttachedResourcesLoader|null = null;
 	private selection: SelectionRange;
 	private menuOptionsCache_: Record<string, MenuOption[]>;
 	private focusUpdateIID_: ReturnType<typeof setTimeout> | null;
@@ -250,6 +266,8 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 			searchVisible: false,
 			imageEditorResource: null,
 			noteResources: {},
+			noteResourcesNoteId: '',
+			noteLockMismatch: false,
 			imageEditorResourceFilepath: null,
 			newAndNoTitleChangeNoteId: null,
 			noteLastLoadTime: Date.now(),
@@ -349,18 +367,6 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 
 		this.noteTagDialog_closeRequested = () => {
 			this.setState({ noteTagDialogShown: false });
-		};
-
-		this.refreshResource = async (resource: ResourceEntity, noteBody: string = null) => {
-			if (noteBody === null && this.state.note && this.state.note.body) noteBody = this.state.note.body;
-			if (noteBody === null) return;
-
-			const resourceIds = await Note.linkedResourceIds(noteBody);
-			if (resourceIds.indexOf(resource.id) >= 0) {
-				shared.clearResourceCache();
-				const attachedResources = await shared.attachedResources(noteBody);
-				this.setState({ noteResources: attachedResources });
-			}
 		};
 
 		this.cameraView_onPhoto = this.cameraView_onPhoto.bind(this);
@@ -590,6 +596,9 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		styles.titleContainerTodo = { ...styles.titleContainer };
 		styles.titleContainerTodo.paddingLeft = 0;
 
+		// The warning before the checkbox already has the left padding.
+		styles.checkboxAfterWarning = { ...styles.checkbox, paddingLeft: 0 };
+
 		styles.titleDivider = {
 			flex: 0,
 			height: 0,
@@ -650,11 +659,15 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		BackButtonService.addHandler(this.backHandler);
 		NavService.addHandler(this.navHandler);
 
-		shared.clearResourceCache();
-		shared.installResourceHandling(this.refreshResource);
-
 		if (isNoteLockEnabled()) eventManager.on(EventName.NoteLockNoteStateChange, this.noteLockNoteStateChange_);
 
+		if (isNoteLockEnabled()) {
+			try {
+				await noteLeaving;
+			} catch (error) {
+				logger.warn('Leaving the previous note failed:', error);
+			}
+		}
 		await shared.initState(this);
 
 		this.undoRedoService_ = new UndoRedoService();
@@ -815,6 +828,8 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 			this.emitEditorPluginUpdate_();
 		}
 
+		this.updateResources_(prevState);
+
 		// Unlocking loads the note the panel was blocking; locking drops its plaintext. Unsaved
 		// changes (e.g. a just-enabled lock state) keep the editor and their pending save.
 		if (isNoteLockEnabled() && prevProps.noteLockSessionUnlocked !== this.props.noteLockSessionUnlocked && this.state.note?.is_locked && !this.isModified()) {
@@ -826,21 +841,38 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		}
 	}
 
+	private updateResources_(prevState: State) {
+		const { body, is_locked: isLocked } = this.state.note;
+		const id = shownNoteId(this.state.note);
+		const idChanged = shownNoteId(prevState.note) !== id;
+		if (idChanged) {
+			this.resourcesLoader_?.destroy();
+			this.resourcesLoader_ = new AttachedResourcesLoader(noteResources => {
+				const noteLockMismatch = Object.values(noteResources).some(info => info.noteLock?.mismatch);
+				this.setState({ noteResources, noteResourcesNoteId: id, noteLockMismatch });
+			});
+		}
+		if (idChanged || prevState.note.body !== body || prevState.note.is_locked !== isLocked) {
+			this.resourcesLoader_?.update(body, !!isLocked);
+		}
+	}
+
 	public componentWillUnmount() {
 		if (this.exportTask_) this.exportTask_.cancelled = true;
 		this.exportTask_ = null;
 		BackButtonService.removeHandler(this.backHandler);
 		NavService.removeHandler(this.navHandler);
 
-		shared.uninstallResourceHandling(this.refreshResource);
+		this.resourcesLoader_?.destroy();
 
 		if (isNoteLockEnabled()) eventManager.off(EventName.NoteLockNoteStateChange, this.noteLockNoteStateChange_);
 
-		void (async () => {
+		noteLeaving = (async () => {
 			await this.saveActionQueue(this.state.note.id).processAllNow();
 			// Auto lock only after the queue drains, so a pending locked-note save can still encrypt.
 			if (isNoteLockEnabled() && Setting.value('noteLock.lockOnNoteSwitch')) {
 				NoteLockSession.instance().lock();
+				await NoteLockResourceCache.clear();
 			}
 		})();
 
@@ -1198,8 +1230,6 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		const resourceTag = Resource.markupTag(resource, this.state.note.markup_language);
 		const newNote = await this.insertText(resourceTag, { newLine: true });
 
-		void this.refreshResource(resource, newNote.body);
-
 		this.scheduleSave({ ...this.state, note: newNote });
 
 		return resource;
@@ -1260,13 +1290,11 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 			const tempFilePath = join(Setting.value('tempDir'), uuid.createNano());
 			await shim.fsDriver().writeFile(tempFilePath, svgData, 'utf8');
 
-			resource = await Resource.updateResourceBlobContent(
+			await Resource.updateResourceBlobContent(
 				resource.id,
 				tempFilePath,
 			);
 			await shim.fsDriver().remove(tempFilePath);
-
-			await this.refreshResource(resource);
 		}
 	}
 
@@ -1279,6 +1307,11 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 	};
 
 	private drawPicture_onPress = async () => {
+		// The first save locks the drawing with the note, so the next ones would be lost.
+		if (isNoteLockEnabled() && this.state.note.is_locked) {
+			await this.props.dialogs.error(_('A drawing cannot be created in a locked note'));
+			return;
+		}
 		logger.info('Showing image editor...');
 		this.setState({
 			showImageEditor: true,
@@ -1288,6 +1321,11 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 	};
 
 	private async editDrawing(item: BaseItem) {
+		// The drawing would be saved back as a plain file over the encrypted one.
+		if (isNoteLockEnabled() && (item as ResourceEntity).is_locked) {
+			await this.props.dialogs.error(_('A drawing cannot be edited in a locked note'));
+			return;
+		}
 		const filePath = Resource.fullPath(item);
 		this.setState({
 			showImageEditor: true,
@@ -2099,6 +2137,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 		// captured key. An undecryptable note has no plaintext to edit, so it always keeps the panel.
 		const noteLockPanelVisible = isNoteLockEnabled() && !!note.is_locked && (!this.props.noteLockSessionUnlocked || !this.state.noteLockKey) && (!this.isModified() || this.state.noteLockUndecryptable);
 
+		const resourcesPending = !!note.body && this.state.noteResourcesNoteId !== shownNoteId(note);
 		let bodyComponent = null;
 
 		if (noteLockPanelVisible) {
@@ -2121,7 +2160,8 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 							paddingBottom={150}
 							noteBody={note.body}
 							noteMarkupLanguage={note.markup_language}
-							noteResources={this.state.noteResources}
+							noteResources={resourcesPending ? noResources : this.state.noteResources}
+							noteResourcesPending={resourcesPending}
 							highlightedKeywords={keywords}
 							noteHash={this.props.noteHash}
 							onCheckboxChange={this.onBodyViewerCheckboxChange}
@@ -2168,7 +2208,7 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 							// paddingBottom={ (Platform.OS === 'ios' ? 40 : 0) as any}
 						/>
 					);
-				} else {
+				} else if (!resourcesPending) { // The editors do not have placeholders, which could end up in the note.
 					const editorStyle = this.styles().bodyTextInput;
 					const globalSearch = SearchEngine.instance().createQueryFromTerms(this.props.highlightedWords);
 
@@ -2229,6 +2269,16 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 				style={{ width: 30, height: 30, alignSelf: 'center' }}
 			/>;
 
+		const noteLockWarning = !this.state.noteLockMismatch ? null :
+			<JoplinIconButton
+				themeId={this.props.themeId}
+				iconName='ionicon warning-outline'
+				description={_('Attachments are locked differently from this note')}
+				onPress={() => void shim.showMessageBox(attachmentLockMismatchMessage(!!note.is_locked), { buttons: [_('OK')] })}
+				containerStyle={{ alignSelf: 'center', paddingLeft: isTodo ? theme.marginLeft : 0, paddingRight: 6 }}
+				iconStyle={{ color: theme.color, fontSize: 22 }}
+			/>;
+
 		const titleComp = <>
 			<View
 				style={titleContainerStyle}
@@ -2254,7 +2304,8 @@ class NoteScreenComponent extends BaseScreenComponent<ComponentProps, State> imp
 					updateState={textWrapCalculator_updateState}
 					readOnly={false}
 				/>
-				{isTodo && <Checkbox key={this.state.todoCheckboxKey} style={this.styles().checkbox} checked={!!Number(note.todo_completed)} onChange={this.todoCheckbox_change} />}
+				{noteLockWarning}
+				{isTodo && <Checkbox key={this.state.todoCheckboxKey} style={noteLockWarning ? this.styles().checkboxAfterWarning : this.styles().checkbox} checked={!!Number(note.todo_completed)} onChange={this.todoCheckbox_change} />}
 				<TextInput
 					key={this.state.multiline ? 'multiLine' : 'singleLine'}
 					ref={this.titleTextFieldRef}

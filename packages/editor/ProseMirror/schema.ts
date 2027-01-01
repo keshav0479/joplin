@@ -255,6 +255,13 @@ const marks = {
 					dataResourceId: node.getAttribute('data-resource-id'),
 				};
 			},
+		}, {
+			// Links to files that cannot be opened yet, for example because they are locked or not downloaded.
+			tag: 'a[data-resource-id].not-loaded-resource',
+			getAttrs: node => {
+				const resourceId = node.getAttribute('data-resource-id');
+				return { href: `:/${resourceId}`, title: '', dataResourceId: resourceId };
+			},
 		}],
 		toDOM: node => {
 			const isSafeForRendering = (href: string) => {

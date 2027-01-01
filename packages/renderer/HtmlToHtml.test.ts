@@ -1,4 +1,6 @@
-import { splitHtml, SplittedHtml } from './HtmlToHtml';
+import HtmlToHtml, { splitHtml, SplittedHtml } from './HtmlToHtml';
+import defaultResourceModel from './defaultResourceModel';
+import { RendererTheme } from './types';
 
 describe('HtmlToHtml', () => {
 
@@ -52,6 +54,29 @@ Your car rental booking DC-7706328 is confirmed (pick-up on 1 October 2024)</td>
 			const actual = splitHtml(input);
 			expect(actual).toEqual(expected);
 		}
+	});
+
+	test('should show a padlock to tap next to an image whose lock does not match its note', async () => {
+		const resourceId = 'f6afba55bdf74568ac94f8d1e3578d2c';
+		const ResourceModel = {
+			...defaultResourceModel,
+			isResourceUrl: (url: string) => url.startsWith(':/'),
+			urlToId: (url: string) => url.substring(2),
+			filename: (resource: { id?: string }) => `${resource.id}.png`,
+			isSupportedImageMimeType: (type: string) => type === 'image/png',
+		};
+		const render = async (mismatch: boolean) => (await new HtmlToHtml({ ResourceModel }).render(`<img width="10" src=":/${resourceId}" alt="a">`, {} as RendererTheme, {
+			bodyOnly: true,
+			resources: {
+				[resourceId]: { item: { id: resourceId, mime: 'image/png', updated_time: 1 }, localState: { fetch_status: 2 }, noteLock: { mismatch } },
+			},
+		})).html;
+
+		const image = `<img width="10" data-resource-id="${resourceId}" src="./${resourceId}.png?t=1" alt="a"/>`;
+		expect(await render(false)).toBe(image);
+		const boxed = await render(true);
+		expect(boxed.startsWith(`<span class="note-lock-mismatch-group">${image}<span class="note-lock-indicator"`)).toBe(true);
+		expect(boxed).toContain(`noteLockToggle:${resourceId}`);
 	});
 
 });

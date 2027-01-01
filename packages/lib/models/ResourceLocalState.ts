@@ -17,14 +17,24 @@ export default class ResourceLocalState extends BaseModel {
 
 		const result = await this.modelSelectOne('SELECT * FROM resource_local_states WHERE resource_id = ?', [resourceId]);
 
-		if (!result) {
-			const defaultRow = this.db().createDefaultRow(this.tableName());
-			delete defaultRow.id;
-			defaultRow.resource_id = resourceId;
-			return defaultRow;
-		}
+		return result ?? this.defaultState_(resourceId);
+	}
 
-		return result;
+	public static async byResourceIds(resourceIds: string[]) {
+		if (!resourceIds.length) return {};
+
+		const output: Record<string, ResourceLocalStateEntity> = {};
+		const rows = await this.modelSelectAll(`SELECT * FROM resource_local_states WHERE resource_id IN (${this.escapeIdsForSql(resourceIds)})`);
+		for (const row of rows) output[row.resource_id] = row;
+		for (const id of resourceIds) output[id] ??= this.defaultState_(id);
+		return output;
+	}
+
+	private static defaultState_(resourceId: string) {
+		const defaultRow = this.db().createDefaultRow(this.tableName());
+		delete defaultRow.id;
+		defaultRow.resource_id = resourceId;
+		return defaultRow;
 	}
 
 	public static saveQueries(o: ResourceLocalStateEntity) {

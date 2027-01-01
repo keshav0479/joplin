@@ -1,13 +1,16 @@
 import AsyncActionQueue from '../../AsyncActionQueue';
 import shim from '../../shim';
 import { _ } from '../../locale';
-import { toSystemSlashes } from '../../path-utils';
+import { dirname, toSystemSlashes } from '../../path-utils';
 import Logger, { LoggerWrapper } from '@joplin/utils/Logger';
 import Setting from '../../models/Setting';
 import Resource from '../../models/Resource';
 import { ResourceEntity } from '../database/types';
 import { EventEmitter } from 'events';
 import * as chokidar from 'chokidar';
+import isNoteLockEnabled from '../noteLock/isNoteLockEnabled';
+import NoteLockResourceCache from '../noteLock/NoteLockResourceCache';
+import NoteLockResource from '../noteLock/NoteLockResource';
 
 type WindowId = string;
 
@@ -58,6 +61,9 @@ export default class ResourceEditWatcher {
 		this.dispatch = dispatch;
 		this.openItem_ = openItem;
 		this.getActiveWindowId_ = getWindowId;
+		NoteLockResource.beforeLock = async resourceId => {
+			if (this.isWatched(resourceId)) await this.stopWatching(resourceId);
+		};
 	}
 
 	public static instance() {
@@ -221,17 +227,27 @@ export default class ResourceEditWatcher {
 		return this.watcher_;
 	}
 
-	private async makeEditPath(resource: ResourceEntity) {
-		const tempDir = await this.tempDir();
+	private async makeEditPath(resource: ResourceEntity, tempDir: string) {
 		return toSystemSlashes(await shim.fsDriver().findUniqueFilename(`${tempDir}/${Resource.friendlySafeFilename(resource)}`), 'linux');
 	}
 
 	private async copyResourceToEditablePath(resourceId: string) {
 		const resource = await Resource.load(resourceId);
 		if (!(await Resource.isReady(resource))) throw new Error(_('This attachment is not downloaded or not decrypted yet'));
-		const sourceFilePath = Resource.fullPath(resource);
-		const editFilePath = await this.makeEditPath(resource);
+		const sourceFilePath = await NoteLockResourceCache.plainPath(resource);
+		// The copy of a locked attachment goes next to its decrypted copy, which is removed when the session locks.
+		const isLocked = isNoteLockEnabled() && !!resource.is_locked;
+		const tempDir = isLocked ? dirname(sourceFilePath) : await this.tempDir();
+		const editFilePath = await this.makeEditPath(resource, tempDir);
+		// The session can lock at any point, and nothing decrypted may be created or opened after that.
+		const checkSession = async () => {
+			if (!isLocked || NoteLockResourceCache.path(resource) === sourceFilePath) return;
+			await shim.fsDriver().remove(editFilePath);
+			throw new Error('Note lock decryption was cancelled');
+		};
+		await checkSession();
 		await shim.fsDriver().copy(sourceFilePath, editFilePath);
+		await checkSession();
 		return { resource, editFilePath };
 	}
 
@@ -293,6 +309,8 @@ export default class ResourceEditWatcher {
 	}
 
 	public async openAndWatch(resourceId: string) {
+		// An edit to a locked attachment could only be saved back as a plain file, so it is never watched.
+		if (isNoteLockEnabled() && (await Resource.load(resourceId, { fields: ['is_locked'] }))?.is_locked) throw new Error(_('A locked attachment can only be opened read-only.'));
 		const watchedItem = await this.watch(resourceId);
 		this.openItem_(watchedItem.path);
 	}
@@ -355,6 +373,10 @@ export default class ResourceEditWatcher {
 			type: 'RESOURCE_EDIT_WATCHER_CLEAR',
 			windowId: sourceWindow,
 		});
+	}
+
+	public isWatched(resourceId: string) {
+		return !!this.watchedItemByResourceId(resourceId);
 	}
 
 	private watchedItemByResourceId(resourceId: string): WatchedItem {

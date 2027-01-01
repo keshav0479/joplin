@@ -165,13 +165,14 @@ const WhiteboardEditor = (props: NoteBodyEditorProps, ref: ForwardedRef<NoteBody
 	const contextValue = useMemo(() => ({
 		markupToHtml: props.markupToHtml,
 		resourceInfos: props.resourceInfos,
+		resourcesPending: props.resourcesPending,
 		resourceDirectory: props.resourceDirectory,
 		themeId: props.themeId,
 		themeAppearance,
 		onOpenRef,
 		onUpdateNode,
 		onPromoteTextNode,
-	}), [props.markupToHtml, props.resourceInfos, props.resourceDirectory, props.themeId, themeAppearance, onOpenRef, onUpdateNode, onPromoteTextNode]);
+	}), [props.markupToHtml, props.resourceInfos, props.resourcesPending, props.resourceDirectory, props.themeId, themeAppearance, onOpenRef, onUpdateNode, onPromoteTextNode]);
 
 	if (parseError) {
 		return (

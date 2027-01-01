@@ -18,6 +18,7 @@ import { ResourceEntity, ResourceLocalStateEntity } from '@joplin/lib/services/d
 import { EditorCursorLocations } from '@joplin/lib/services/NotePositionService';
 import type { DecryptedNoteLockKey } from '@joplin/lib/services/noteLock/NoteLockKey';
 import { HighlightedWord, SearchEntry } from '@joplin/lib/reducer';
+import type { ResourceInfo as RendererResourceInfo } from '@joplin/renderer/types';
 
 export interface AllAssetsOptions {
 	contentMaxWidthTarget?: string;
@@ -145,6 +146,7 @@ export interface NoteBodyEditorProps {
 	tabMovesFocus: boolean;
 	enableTextPatterns: boolean;
 	resourceInfos: ResourceInfos;
+	resourcesPending: boolean;
 	resourceDirectory: string;
 	locale: string;
 	onDrop: DropHandler;
@@ -162,6 +164,7 @@ export interface NoteBodyEditorProps {
 	showNoteLinkIcon: boolean;
 	conflictReloadCount?: number;
 	conflictIsInView?: boolean;
+	noteIsLocked?: boolean;
 	noteLockSessionUnlocked?: boolean;
 	noteLockEnabled?: boolean;
 	onConflictInstallFailed?: (failed: boolean)=> void;
@@ -253,6 +256,7 @@ export function defaultFormNote(): FormNote {
 export interface ResourceInfo {
 	localState: ResourceLocalStateEntity;
 	item: ResourceEntity;
+	noteLock?: RendererResourceInfo['noteLock'];
 }
 
 export interface ResourceInfos {

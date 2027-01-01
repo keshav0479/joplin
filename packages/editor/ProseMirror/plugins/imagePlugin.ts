@@ -53,6 +53,12 @@ const imageSpec: NodeSpec = {
 	draggable: true,
 	parseDOM: [
 		{
+			// The note lock padlock and the status icon of a file link are only shown by the viewer, so they are not part
+			// of the note.
+			tag: 'span.note-lock-indicator, a.not-loaded-resource > img',
+			ignore: true,
+		},
+		{
 			// Images
 			tag: 'img[src]',
 			getAttrs: (node): NodeAttrs => ({

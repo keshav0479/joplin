@@ -10,6 +10,7 @@ const { getClassNameForMimeType } = require('font-awesome-filetypes');
 export interface Options {
 	title?: string;
 	resources?: ResourceInfos;
+	resourcesPending?: boolean;
 	ResourceModel?: OptionsResourceModel;
 	linkRenderingType?: LinkRenderingType;
 	plainResourceRendering?: boolean;
@@ -51,7 +52,7 @@ export default function(href: string, options: Options = null): LinkReplacementR
 		resourceId = resourceHrefInfo.itemId;
 
 		const result = options.resources[resourceId];
-		const resourceStatus = utils.resourceStatus(options.ResourceModel, result);
+		const resourceStatus = options.resourcesPending ? 'pending' : utils.resourceStatus(options.ResourceModel, result);
 
 		if (result && result.item) {
 			if (!title) title = result.item.title;
@@ -59,12 +60,12 @@ export default function(href: string, options: Options = null): LinkReplacementR
 			resource = result.item;
 		}
 
-		if (result && resourceStatus !== 'ready' && !options.plainResourceRendering) {
+		if ((result || options.resourcesPending) && resourceStatus !== 'ready' && !options.plainResourceRendering) {
 			const icon = utils.resourceStatusFile(resourceStatus);
 
 			return {
 				resourceReady: false,
-				html: `<a class="not-loaded-resource resource-status-${resourceStatus}" data-resource-id="${resourceId}">` + `<img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/>`,
+				html: `<a class="not-loaded-resource resource-status-${resourceStatus}${result?.noteLock?.mismatch ? ' note-lock-mismatch' : ''}" data-resource-id="${resourceId}"${resourceStatus === 'locked' ? ` onclick='${htmlentities(utils.lockedPlaceholderClickJs(result, options.postMessageSyntax, resourceId))}'` : ''}>` + `<img src="data:image/svg+xml;utf8,${htmlentities(icon)}"/>${utils.noteLockIndicator(result, resourceId, options.postMessageSyntax)}`,
 				resource,
 				resourceFullPath: null,
 			};
@@ -118,6 +119,10 @@ export default function(href: string, options: Options = null): LinkReplacementR
 	if (mime) attrHtml.push(`type='${htmlentities(mime)}'`);
 
 	let resourceFullPath = resource && options?.ResourceModel?.fullPath ? options.ResourceModel.fullPath(resource) : null;
+	// A locked attachment is shown from its decrypted copy, which sits under the resource directory.
+	const noteLock = resourceId ? options.resources[resourceId]?.noteLock : null;
+	if (resourceFullPath && noteLock?.path) resourceFullPath = resourceFullPath.slice(0, -options.ResourceModel.filename(resource).length) + noteLock.path;
+	if (noteLock?.mismatch) attrHtml.push('class=\'note-lock-mismatch\'');
 
 	// Handle overrides
 	let addedHrefAttr = false;
@@ -144,7 +149,7 @@ export default function(href: string, options: Options = null): LinkReplacementR
 	}
 
 	return {
-		html: `<a ${attrHtml.join(' ')}>${icon}`,
+		html: `<a ${attrHtml.join(' ')}>${resourceId ? utils.noteLockIndicator(options.resources[resourceId], resourceId, options.postMessageSyntax) : ''}${icon}`,
 		resourceReady: true,
 		resource,
 		resourceFullPath: resourceFullPath,

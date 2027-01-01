@@ -1,6 +1,11 @@
 import Setting from '../../models/Setting';
 import Note from '../../models/Note';
-import { afterAllCleanUp, db, encryptionService, fileApi, loadEncryptionMasterKey, revisionService, setupDatabaseAndSynchronizer, switchClient, synchronizer, synchronizerStart, withLogLevel } from '../../testing/test-utils';
+import Resource from '../../models/Resource';
+import shim from '../../shim';
+import { afterAllCleanUp, db, encryptionService, fileApi, loadEncryptionMasterKey, revisionService, setupDatabaseAndSynchronizer, supportDir, switchClient, synchronizer, synchronizerStart, withLogLevel } from '../../testing/test-utils';
+import { ResourceOcrStatus } from '../database/types';
+import SearchEngine from '../search/SearchEngine';
+import NoteLockResource from '../noteLock/NoteLockResource';
 import EncryptionService, { EncryptionMethod } from '../e2ee/EncryptionService';
 import NoteLockKey from '../noteLock/NoteLockKey';
 import NoteLockSession from '../noteLock/NoteLockSession';
@@ -116,7 +121,7 @@ describe('Synchronizer.noteLock', () => {
 			expect(Setting.value('noteLock.conflictNoteLockKey').noteLockKey).toEqual(winningKey);
 		}
 
-		expect(await migrateLockedNotes('222222', '333333')).toEqual({ migrated: 1, skipped: 0, failed: 0, awaitingDecryption: 0, failedRevisions: 0 });
+		expect(await migrateLockedNotes('222222', '333333')).toEqual({ migrated: 1, skipped: 0, failed: 0, failedResources: 0, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 0 });
 		finishNoteLockKeyMigration();
 		expect(Setting.value('noteLock.passwordReset')).toBe(false);
 		expect(Setting.value('noteLock.keyIdToReset')).toBe('');
@@ -197,6 +202,23 @@ describe('Synchronizer.noteLock', () => {
 		await expect(synchronizerStart(null, { throwOnError: true })).rejects.toMatchObject({ code: ErrorCode.NoteLockKeyConflict });
 	});
 
+	it('should stop the sync when only locked attachments depend on the local key', async () => {
+		Setting.setValue('featureFlag.noteLock', true);
+		await NoteLockKey.instance().create('111111');
+		await synchronizerStart();
+
+		await switchToClient(2);
+		Setting.setValue('featureFlag.noteLock', true);
+		await NoteLockKey.instance().create('222222');
+		await NoteLockSession.instance().unlock('222222');
+		const note = await shim.attachFileToNote(await Note.save({ title: 'secret' }), `${supportDir}/photo.jpg`);
+		await Note.save({ ...await Note.load(note.id, { useNoteLock: true }), is_locked: 1 }, { useNoteLock: true });
+		await NoteLockResource.idle();
+		await db().exec('DELETE FROM notes WHERE id = ?', [note.id]);
+
+		await expect(synchronizerStart(null, { throwOnError: true })).rejects.toMatchObject({ code: ErrorCode.NoteLockKeyConflict });
+	});
+
 	it('should keep the sync stopped and say how to migrate when note lock is off', async () => {
 		Setting.setValue('featureFlag.noteLock', true);
 		await NoteLockKey.instance().create('111111');
@@ -228,7 +250,7 @@ describe('Synchronizer.noteLock', () => {
 		const note = await Note.save({ title: 'secret', body: 'secret body', is_locked: 1 }, { useNoteLock: true });
 		await expect(synchronizerStart(null, { throwOnError: true })).rejects.toMatchObject({ code: ErrorCode.NoteLockKeyConflict });
 
-		expect(await migrateLockedNotes('222222', '111111')).toEqual({ migrated: 1, skipped: 0, failed: 0, awaitingDecryption: 0, failedRevisions: 0 });
+		expect(await migrateLockedNotes('222222', '111111')).toEqual({ migrated: 1, skipped: 0, failed: 0, failedResources: 0, awaitingDecryption: 0, awaitingDownload: 0, failedRevisions: 0 });
 		finishNoteLockKeyMigration();
 		await synchronizerStart(null, { throwOnError: true });
 		expect(NoteLockKey.instance().load()).toEqual(remoteKey);
@@ -564,6 +586,34 @@ describe('Synchronizer.noteLock', () => {
 		expect(noteLockKeyConflict()?.noteLockKey.id).toBe(remoteKey.id);
 		const key = await decryptedRemoteKey(remoteKey);
 		expect((await NoteLockNote.decryptBody(await Note.load(note.id), key)).body).toBe('secret body');
+	});
+
+	it('should remove the recognised text of an attachment from search when its lock arrives by sync', async () => {
+		const note = await shim.attachFileToNote(await Note.save({ title: 'note' }), `${supportDir}/photo.jpg`);
+		const resource = (await Resource.all())[0];
+		await Resource.save({ id: resource.id, ocr_status: ResourceOcrStatus.Done, ocr_text: 'secret text' });
+		await synchronizerStart();
+
+		await switchToClient(2);
+		await synchronizerStart();
+		const indexedText = async () => {
+			await SearchEngine.instance().syncTables();
+			return (await db().selectOne('SELECT body FROM items_normalized WHERE item_id = ?', [resource.id]))?.body;
+		};
+		expect(await indexedText()).toBe('secret text');
+
+		await switchToClient(1);
+		Setting.setValue('featureFlag.noteLock', true);
+		await NoteLockKey.instance().create('111111');
+		await NoteLockSession.instance().unlock('111111');
+		await Note.save({ ...await Note.load(note.id, { useNoteLock: true }), is_locked: 1 }, { useNoteLock: true });
+		await NoteLockResource.idle();
+		await synchronizerStart();
+
+		await switchToClient(2);
+		Setting.setValue('featureFlag.noteLock', true);
+		await synchronizerStart();
+		expect(await indexedText()).toBeUndefined();
 	});
 
 });

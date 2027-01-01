@@ -36,6 +36,7 @@ import stateToWhenClauseContext from '../../services/commands/stateToWhenClauseC
 import ExternalEditWatcher from '@joplin/lib/services/ExternalEditWatcher';
 import { itemIsReadOnly, noteIsLockedInShare } from '@joplin/lib/models/utils/readOnly';
 import NoteLockSession from '@joplin/lib/services/noteLock/NoteLockSession';
+import NoteLockResourceCache from '@joplin/lib/services/noteLock/NoteLockResourceCache';
 import isNoteLockEnabled from '@joplin/lib/services/noteLock/isNoteLockEnabled';
 import hasNoteLockKey from '../utils/hasNoteLockKey';
 import NoteLockPanel from './NoteLockPanel/NoteLockPanel';
@@ -125,6 +126,8 @@ function NoteEditorContent(props: NoteEditorProps) {
 		if (isNoteLockEnabled() && Setting.value('noteLock.lockOnNoteSwitch')) {
 			await event.formNote.saveActionQueue?.waitForAllDone();
 			NoteLockSession.instance().lock();
+			// The next note only loads once the decrypted copies are gone.
+			await NoteLockResourceCache.clear();
 		}
 		setShowRevisions(false);
 	}, [saveNoteIfWillChange]);
@@ -180,7 +183,7 @@ function NoteEditorContent(props: NoteEditorProps) {
 		}
 	}, [effectiveNoteId, props.dispatch]);
 
-	const { formNote, setFormNote, isNewNote, resourceInfos, decryptFailed, loadBlocked } = useFormNote({
+	const { formNote, setFormNote, isNewNote, resourceInfos, resourcesPending, decryptFailed, loadBlocked } = useFormNote({
 		noteId: effectiveNoteId,
 		isProvisional: props.isProvisional,
 		titleInputRef: titleInputRef,
@@ -195,6 +198,7 @@ function NoteEditorContent(props: NoteEditorProps) {
 		onReloadInProgressChange,
 		editorNoteReloadTimeRequest: props.editorNoteReloadTimeRequest,
 	});
+	const noteLockMismatch = useMemo(() => Object.values(resourceInfos).some(info => info.noteLock?.mismatch), [resourceInfos]);
 	setFormNoteRef.current = setFormNote;
 	formNoteRef.current = { ...formNote };
 
@@ -386,13 +390,14 @@ function NoteEditorContent(props: NoteEditorProps) {
 	}, [hasTitleConflict, resolvedTitle, remoteUpdatedTime, originalIsStale, askToReloadConflict, onConflictReload, conflictInstallFailed, conflictMergeUpdatedTime, conflictChecked, noteHasConflict, nextConflictAfter, props.dispatch]);
 
 	const shownEditorViewIds = useVisiblePluginEditorViewIds(props.plugins, windowId, conflictRestrictsEditor);
+	const noteIsLocked = isNoteLockEnabled() && !!props.notes.find(n => n.id === effectiveNoteId)?.is_locked;
 	useConnectToEditorPlugin({
 		startupPluginsLoaded: props.startupPluginsLoaded,
 		setFormNote,
 		scheduleSaveNote,
 		formNote,
 		effectiveNoteId,
-		noteIsLocked: isNoteLockEnabled() && !!props.notes.find(n => n.id === effectiveNoteId)?.is_locked,
+		noteIsLocked,
 		shownEditorViewIds,
 		activeEditorView: editorView,
 		plugins: props.plugins,
@@ -588,6 +593,9 @@ function NoteEditorContent(props: NoteEditorProps) {
 		handleProvisionalFlag();
 
 		setFormNote(prev => {
+			// The next note is already loaded, while the editor still has the content of this one.
+			if (prev.id !== formNote.id) return prev;
+
 			return {
 				...prev,
 				bodyWillChangeId: event.changeId,
@@ -601,6 +609,13 @@ function NoteEditorContent(props: NoteEditorProps) {
 			status: 'saving',
 		});
 	}, [formNote, setFormNote, handleProvisionalFlag, props.dispatch]);
+
+	// What is typed during a note switch, after the previous note was saved, is not saved, so its status is cleared here.
+	useEffect(() => {
+		return () => {
+			props.dispatch({ type: 'EDITOR_NOTE_STATUS_REMOVE', id: formNote.id });
+		};
+	}, [formNote.id, props.dispatch]);
 
 	const { scrollWhenReadyRef, clearScrollWhenReady } = useScrollWhenReadyOptions({
 		noteId: formNote.id,
@@ -717,6 +732,7 @@ function NoteEditorContent(props: NoteEditorProps) {
 		editorNoteReloadTimeRequest: props.editorNoteReloadTimeRequest,
 		initialCursorLocation,
 		resourceInfos: resourceInfos,
+		resourcesPending,
 		resourceDirectory: Setting.value('resourceDir'),
 		htmlToMarkdown: htmlToMarkdown,
 		markupToHtml: markupToHtml,
@@ -758,6 +774,7 @@ function NoteEditorContent(props: NoteEditorProps) {
 		showNoteLinkIcon: props.showNoteLinkIcon,
 		conflictReloadCount,
 		conflictIsInView: isConflictNote,
+		noteIsLocked,
 		noteLockSessionUnlocked: props.noteLockSessionUnlocked,
 		noteLockEnabled: props.noteLockEnabled,
 		onConflictInstallFailed: setConflictInstallFailed,
@@ -1052,6 +1069,8 @@ function NoteEditorContent(props: NoteEditorProps) {
 					conflictTitle={hasTitleConflict ? conflictTitle : undefined}
 					resolvedTitle={resolvedTitle}
 					onResolvedTitleChange={setResolvedTitle}
+					noteLockMismatch={noteLockMismatch}
+					noteIsLocked={!!formNote.is_locked}
 				/>
 				{renderSearchInfo()}
 				<div style={{ display: 'flex', flex: 1, paddingLeft: theme.editorPaddingLeft, maxHeight: '100%', minHeight: '0' }}>

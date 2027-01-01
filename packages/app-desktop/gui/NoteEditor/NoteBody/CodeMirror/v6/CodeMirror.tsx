@@ -253,6 +253,7 @@ const CodeMirror = (props: NoteBodyEditorProps, ref: ForwardedRef<NoteBodyEditor
 
 			const result = await props.markupToHtml(props.contentMarkupLanguage, bodyToRender, markupRenderOptions({
 				resourceInfos: props.resourceInfos,
+				resourcesPending: props.resourcesPending,
 				contentMaxWidth: props.contentMaxWidth,
 				mapsToLine: true,
 				// Always using useCustomPdfViewer for now, we can add a new setting for it in future if we need to.
@@ -273,7 +274,8 @@ const CodeMirror = (props: NoteBodyEditorProps, ref: ForwardedRef<NoteBodyEditor
 			// to avoid this, but a second rendering might still happens anyway to render images,
 			// resources, or for other reasons. So it's best to focus on making any second call
 			// to this effect as cheap as possible with caching, etc.
-			setRenderedBodyContentKey(props.contentKey);
+			// While the resources are pending, the note is not fully loaded yet, so the next rendering is not delayed.
+			if (!props.resourcesPending) setRenderedBodyContentKey(props.contentKey);
 		}, interval);
 
 		return () => {
@@ -282,7 +284,7 @@ const CodeMirror = (props: NoteBodyEditorProps, ref: ForwardedRef<NoteBodyEditor
 		};
 	}, [
 		props.content, props.contentKey, renderedBodyContentKey, props.contentMarkupLanguage,
-		props.visiblePanes, props.resourceInfos, props.markupToHtml, props.contentMaxWidth,
+		props.visiblePanes, props.resourceInfos, props.resourcesPending, props.markupToHtml, props.contentMaxWidth,
 		props.noteId, props.useCustomPdfViewer, props.showNoteLinkIcon,
 	]);
 
@@ -291,9 +293,20 @@ const CodeMirror = (props: NoteBodyEditorProps, ref: ForwardedRef<NoteBodyEditor
 			editorRef.current?.onResourceChanged(event.id);
 		};
 
+		// Locked attachments are shown from decrypted copies, which come and go with the session.
+		const sessionListener = () => {
+			for (const id in props.resourceInfos) {
+				if (props.resourceInfos[id].item?.is_locked) editorRef.current?.onResourceChanged(id);
+			}
+		};
+
 		eventManager.on(EventName.ResourceChange, listener);
+		eventManager.on(EventName.NoteLockResourceDecrypted, listener);
+		eventManager.on(EventName.NoteLockSessionChange, sessionListener);
 		return () => {
 			eventManager.off(EventName.ResourceChange, listener);
+			eventManager.off(EventName.NoteLockResourceDecrypted, listener);
+			eventManager.off(EventName.NoteLockSessionChange, sessionListener);
 		};
 	}, [props.resourceInfos]);
 

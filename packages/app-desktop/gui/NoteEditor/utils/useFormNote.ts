@@ -1,18 +1,16 @@
 import { useState, useEffect, useCallback, RefObject, useRef } from 'react';
-import { FormNote, defaultFormNote, NoteBodyEditorRef, ResourceInfos } from './types';
+import { FormNote, defaultFormNote, NoteBodyEditorRef } from './types';
 import AsyncActionQueue from '@joplin/lib/AsyncActionQueue';
 import { handleResourceDownloadMode } from './resourceHandling';
 import { splitHtml } from '@joplin/renderer/HtmlToHtml';
 import Setting from '@joplin/lib/models/Setting';
 import usePrevious from '../../hooks/usePrevious';
-import attachedResources, { clearResourceCache } from '@joplin/lib/utils/attachedResources';
+import useAttachedResources from '@joplin/lib/hooks/useAttachedResources';
 import { MarkupToHtml } from '@joplin/renderer';
 import Note from '@joplin/lib/models/Note';
-import ResourceFetcher from '@joplin/lib/services/ResourceFetcher';
 import { focus } from '@joplin/lib/utils/focusHandler';
 import Logger from '@joplin/utils/Logger';
 import eventManager, { EventName } from '@joplin/lib/eventManager';
-import DecryptionWorker from '@joplin/lib/services/DecryptionWorker';
 import useQueuedAsyncEffect from '@joplin/lib/hooks/useQueuedAsyncEffect';
 import { NoteEntity } from '@joplin/lib/services/database/types';
 import NoteLockNote from '@joplin/lib/services/noteLock/NoteLockNote';
@@ -44,36 +42,6 @@ export interface HookDependencies {
 type MapFormNoteCallback = (previousFormNote: FormNote)=> FormNote;
 export type OnSetFormNote = (newFormNote: FormNote|MapFormNoteCallback)=> void;
 
-function installResourceChangeHandler(onResourceChangeHandler: ()=> void) {
-	ResourceFetcher.instance().on('downloadComplete', onResourceChangeHandler);
-	ResourceFetcher.instance().on('downloadStarted', onResourceChangeHandler);
-	DecryptionWorker.instance().on('resourceDecrypted', onResourceChangeHandler);
-	eventManager.on(EventName.ResourceChange, onResourceChangeHandler);
-}
-
-function uninstallResourceChangeHandler(onResourceChangeHandler: ()=> void) {
-	ResourceFetcher.instance().off('downloadComplete', onResourceChangeHandler);
-	ResourceFetcher.instance().off('downloadStarted', onResourceChangeHandler);
-	DecryptionWorker.instance().off('resourceDecrypted', onResourceChangeHandler);
-	eventManager.off(EventName.ResourceChange, onResourceChangeHandler);
-}
-
-function resourceInfosChanged(a: ResourceInfos, b: ResourceInfos): boolean {
-	if (Object.keys(a).length !== Object.keys(b).length) return true;
-
-	for (const id in a) {
-		const r1 = a[id];
-		const r2 = b[id];
-		if (!r2) return true;
-		if (r1.item.updated_time !== r2.item.updated_time) return true;
-		if (r1.item.encryption_applied !== r2.item.encryption_applied) return true;
-		if (r1.item.is_shared !== r2.item.is_shared) return true;
-		if (r1.localState.fetch_status !== r2.localState.fetch_status) return true;
-	}
-
-	return false;
-}
-
 // While the session is locked, a locked note produces no form note at all - the unlock panel
 // takes the editor's place. So no placeholder body exists that a save could write over the note.
 const loadNoteForForm = async (noteId: string): Promise<{ note: NoteEntity|null; blocked: boolean; decryptFailed: boolean }> => {
@@ -97,7 +65,7 @@ const loadNoteForForm = async (noteId: string): Promise<{ note: NoteEntity|null;
 	return { note, blocked: false, decryptFailed: false };
 };
 
-type InitNoteStateCallback = (note: NoteEntity, isNew: boolean, force?: boolean)=> Promise<FormNote>;
+type InitNoteStateCallback = (note: NoteEntity)=> Promise<FormNote>;
 const useRefreshFormNoteOnChange = (formNoteRef: RefObject<FormNote>, editorId: string, noteId: string, initNoteState: InitNoteStateCallback, clearFormNote: ()=> void, builtInEditorVisible: boolean, noteLockSessionUnlocked: boolean, noteLockEnabled: boolean, setDecryptFailed: (value: boolean)=> void, setLoadBlocked: (value: boolean)=> void, onReloadInProgressChange: (value: boolean)=> void, editorNoteReloadTimeRequest: number) => {
 	// Increasing the value of this counter cancels any ongoing note refreshes and starts
 	// a new refresh.
@@ -139,7 +107,7 @@ const useRefreshFormNoteOnChange = (formNoteRef: RefObject<FormNote>, editorId: 
 					return;
 				}
 
-				await initNoteState(n, false, forceRefresh);
+				await initNoteState(n);
 				if (event.cancelled) return;
 			}
 			setFormNoteRefreshRequest(oldValue => {
@@ -242,13 +210,12 @@ export default function useFormNote(dependencies: HookDependencies) {
 	}, [noteId, onDecryptFailedChange]);
 	const [loadBlockedId, setLoadBlockedId] = useState<string|null>(null);
 	const setLoadBlocked = useCallback((value: boolean) => setLoadBlockedId(value ? noteId : null), [noteId]);
-	const previousNoteId = usePrevious(formNote.id);
-	const [resourceInfos, setResourceInfos] = useState<ResourceInfos>({});
+	const { resources: resourceInfos, pending: resourcesPending } = useAttachedResources(formNote.id, formNote.body, !!formNote.is_locked);
 
 	const formNoteRef = useRef(formNote);
 	formNoteRef.current = formNote;
 
-	const initNoteState: InitNoteStateCallback = useCallback(async (n, isNewNote, force = false) => {
+	const initNoteState: InitNoteStateCallback = useCallback(async n => {
 		let noteLockKey = null;
 		if (isNoteLockEnabled() && NoteLockNote.isLocked(n)) {
 			// The session can lock between the gated load and here (e.g. lock-on-switch) - drop
@@ -290,23 +257,10 @@ export default function useFormNote(dependencies: HookDependencies) {
 
 		logger.debug('Initializing note state');
 
-		// Note that for performance reason,the call to setResourceInfos should
-		// be first because it loads the resource infos in an async way. If we
-		// swap them, the formNote will be updated first and rendered, then the
-		// the resources will load, and the note will be re-rendered.
-		const resources = await attachedResources(n.body);
-
-		// If the user changes the note while resources are loading, this can lead to
-		// a note being incorrectly marked as "unchanged".
-		if (!isNewNote && formNoteRef.current?.hasChanged && !force) {
-			logger.info('Cancelled note refresh -- form note changed while loading attached resources.');
-			return null;
-		}
-		setResourceInfos(resources);
 		setFormNote(newFormNote);
 		formNoteRef.current = newFormNote;
 
-		logger.debug('Resource info and form note set.');
+		logger.debug('Form note set.');
 
 		await handleResourceDownloadMode(n.body);
 
@@ -368,7 +322,7 @@ export default function useFormNote(dependencies: HookDependencies) {
 
 			await onBeforeLoad({ formNote });
 
-			const newFormNote = await initNoteState(n, true);
+			const newFormNote = await initNoteState(n);
 
 			setIsNewNote(isProvisional);
 
@@ -384,46 +338,6 @@ export default function useFormNote(dependencies: HookDependencies) {
 		};
 		// eslint-disable-next-line @seiyab/react-hooks/exhaustive-deps -- Old code before rule was applied
 	}, [noteId, isProvisional, formNote]);
-
-	const onResourceChange = useCallback(async (event: { id: string } = null) => {
-		const resourceIds = await Note.linkedResourceIds(formNote.body);
-		if (!event || resourceIds.indexOf(event.id) >= 0) {
-			clearResourceCache();
-			const newResourceInfos = await attachedResources(formNote.body);
-			setResourceInfos(newResourceInfos);
-		}
-	}, [formNote.body]);
-
-	useEffect(() => {
-		installResourceChangeHandler(onResourceChange);
-		return () => {
-			uninstallResourceChangeHandler(onResourceChange);
-		};
-	}, [onResourceChange]);
-
-	useEffect(() => {
-		if (previousNoteId !== formNote.id) {
-			void onResourceChange();
-		}
-	}, [previousNoteId, formNote.id, onResourceChange]);
-
-	useEffect(() => {
-		let cancelled = false;
-
-		async function runEffect() {
-			const r = await attachedResources(formNote.body);
-			if (cancelled) return;
-			setResourceInfos((previous: ResourceInfos) => {
-				return resourceInfosChanged(previous, r) ? r : previous;
-			});
-		}
-
-		void runEffect();
-
-		return () => {
-			cancelled = true;
-		};
-	}, [formNote.body]);
 
 	// Currently, useFormNote relies on formNoteRef being up-to-date immediately after the editor
 	// changes, with no delay during which async code can run. Even a small delay (e.g. that introduced
@@ -444,6 +358,7 @@ export default function useFormNote(dependencies: HookDependencies) {
 		formNote,
 		setFormNote: onSetFormNote,
 		resourceInfos,
+		resourcesPending,
 		decryptFailed: !!noteId && decryptFailedId === noteId,
 		loadBlocked: !!noteId && loadBlockedId === noteId,
 	};

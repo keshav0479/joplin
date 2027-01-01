@@ -125,6 +125,8 @@ export interface Link {
 	resource: ResourceEntity | null;
 	resourceReady: boolean;
 	resourceFullPath: string;
+	// Set when link_open opened a box around the link and its preview, for link_close to close after the preview.
+	noteLockBox?: boolean;
 }
 
 interface PluginContext {
@@ -160,6 +162,7 @@ export interface RuleOptions {
 	ResourceModel: OptionsResourceModel;
 	resourceBaseUrl: string;
 	resources: ResourceInfos; // resourceId: Resource
+	resourcesPending?: boolean;
 
 	// Used by checkboxes to specify how it should be rendered
 	checkboxRenderingType?: number;
@@ -494,7 +497,8 @@ export default class MdToHtml implements MarkupRenderer {
 			this.lastCodeHighlightCacheKey_ = options.codeHighlightCacheKey;
 		}
 
-		const cacheKey = md5(escape(body + this.customCss_ + JSON.stringify(options) + JSON.stringify(options.theme)));
+		// Not hashed: only one entry is kept, and hashing it takes over a second in a note with thousands of resources.
+		const cacheKey = body + this.customCss_ + JSON.stringify(options) + JSON.stringify(options.theme);
 		const cachedOutput = this.cachedOutputs_[cacheKey];
 		if (cachedOutput) return cachedOutput;
 

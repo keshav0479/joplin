@@ -131,7 +131,7 @@ export const NoteLockMigrationScreenComponent: React.FC<Props> = props => {
 export default connect((state: AppState) => {
 	return {
 		themeId: state.settings.theme,
-		noteLockBulkChangeRunning: state.noteLockBulkChangeRunning,
+		noteLockBulkChangeRunning: state.noteLockBulkChangeRunning || state.noteLockResourceChangeRunning,
 		noteLockBackupExportRunning: state.noteLockBackupExportRunning,
 	};
 })(NoteLockMigrationScreenComponent);

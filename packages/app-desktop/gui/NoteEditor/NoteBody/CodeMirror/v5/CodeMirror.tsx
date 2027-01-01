@@ -655,6 +655,7 @@ function CodeMirror(props: NoteBodyEditorProps, ref: ForwardedRef<NoteBodyEditor
 
 			const result = await props.markupToHtml(props.contentMarkupLanguage, bodyToRender, markupRenderOptions({
 				resourceInfos: props.resourceInfos,
+				resourcesPending: props.resourcesPending,
 				contentMaxWidth: props.contentMaxWidth,
 				mapsToLine: true,
 				useCustomPdfViewer: props.useCustomPdfViewer,
@@ -673,7 +674,8 @@ function CodeMirror(props: NoteBodyEditorProps, ref: ForwardedRef<NoteBodyEditor
 			// to avoid this, but a second rendering might still happens anyway to render images,
 			// resources, or for other reasons. So it's best to focus on making any second call
 			// to this effect as cheap as possible with caching, etc.
-			setRenderedBodyContentKey(props.contentKey);
+			// While the resources are pending, the note is not fully loaded yet, so the next rendering is not delayed.
+			if (!props.resourcesPending) setRenderedBodyContentKey(props.contentKey);
 		}, interval);
 
 		return () => {
@@ -681,7 +683,7 @@ function CodeMirror(props: NoteBodyEditorProps, ref: ForwardedRef<NoteBodyEditor
 			shim.clearTimeout(timeoutId);
 		};
 		// eslint-disable-next-line @seiyab/react-hooks/exhaustive-deps -- Old code before rule was applied
-	}, [props.content, props.contentKey, renderedBodyContentKey, props.contentMarkupLanguage, props.visiblePanes, props.resourceInfos, props.markupToHtml, props.showNoteLinkIcon]);
+	}, [props.content, props.contentKey, renderedBodyContentKey, props.contentMarkupLanguage, props.visiblePanes, props.resourceInfos, props.resourcesPending, props.markupToHtml, props.showNoteLinkIcon]);
 
 	useEffect(() => {
 		if (!webviewReady) return;

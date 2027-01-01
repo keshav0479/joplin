@@ -16,7 +16,7 @@ import { NoteEntity, RevisionEntity } from '@joplin/lib/services/database/types'
 import RevisionService from '@joplin/lib/services/RevisionService';
 import NoteBodyViewer from '../NoteBodyViewer/NoteBodyViewer';
 import { MarkupLanguage } from '@joplin/renderer';
-import attachedResources, { AttachedResources } from '@joplin/lib/utils/attachedResources';
+import useAttachedResources from '@joplin/lib/hooks/useAttachedResources';
 import shim, { MessageBoxType } from '@joplin/lib/shim';
 import { themeStyle } from '../global-style';
 import getHelpMessage from '@joplin/lib/components/shared/NoteRevisionViewer/getHelpMessage';
@@ -66,7 +66,6 @@ const useRevisionNote = (revisions: RevisionEntity[], revisionId: string, canDec
 	// this keeps the restored copy a valid locked note, so it is never decrypted for restore.
 	const [restoreNote, setRestoreNote] = useState<NoteEntity|null>(null);
 	const [decryptFailed, setDecryptFailed] = useState(false);
-	const [resources, setResources] = useState<AttachedResources>({});
 
 	useAsyncEffect(async event => {
 		// Cleared before the load so a switch never keeps the previous revision's failure or restore target.
@@ -75,7 +74,6 @@ const useRevisionNote = (revisions: RevisionEntity[], revisionId: string, canDec
 		const revisionIndex = BaseModel.modelIndexById(revisions, revisionId);
 		if (revisionIndex === -1) {
 			setNote(null);
-			setResources({});
 			return;
 		}
 		let note = await RevisionService.instance().revisionNote(revisions, revisionIndex);
@@ -100,13 +98,9 @@ const useRevisionNote = (revisions: RevisionEntity[], revisionId: string, canDec
 		}
 		setNote(note);
 		setRestoreNote(encryptedNote);
-
-		const resources = await attachedResources(note?.body ?? '');
-		if (event.cancelled) return;
-		setResources(resources);
 	}, [revisions, revisionId, canDecrypt]);
 
-	return { note, restoreNote, decryptFailed, resources };
+	return { note, restoreNote, decryptFailed };
 };
 
 const useStyles = (themeId: number) => {
@@ -171,7 +165,8 @@ const NoteRevisionViewer: React.FC<Props> = props => {
 	const [currentRevisionId, setCurrentRevisionId] = useState<string>('');
 	const hasNoteLockKey = isNoteLockEnabled() && !!NoteLockKey.instance().load();
 	const canDecrypt = props.noteLockSessionUnlocked && hasNoteLockKey;
-	const { note, restoreNote, decryptFailed, resources } = useRevisionNote(revisions, currentRevisionId, canDecrypt);
+	const { note, restoreNote, decryptFailed } = useRevisionNote(revisions, currentRevisionId, canDecrypt);
+	const attachedResources = useAttachedResources(note, note?.body ?? '', !!note?.is_locked);
 	const revisionLocked = isNoteLockEnabled() && revisions.some(r => r.id === currentRevisionId && !!r.is_locked);
 	const showLockPanel = revisionLocked && (!canDecrypt || decryptFailed);
 	const [initialScroll, setInitialScroll] = useState(0);
@@ -352,12 +347,14 @@ const NoteRevisionViewer: React.FC<Props> = props => {
 				style={styles.noteViewer}
 				noteBody={note?.body ?? _('No revision selected')}
 				noteMarkupLanguage={MarkupLanguage.Markdown}
-				noteResources={resources}
+				noteResources={attachedResources.resources}
+				noteResourcesPending={attachedResources.pending}
 				highlightedKeywords={emptyStringList}
 				paddingBottom={0}
 				initialScrollPercent={initialScroll}
 				onScroll={onScroll}
 				noteHash={''}
+				isRevision={true}
 			/>
 		}
 	</View>;

@@ -2,7 +2,7 @@ import BaseModel, { ModelType } from '../../../BaseModel';
 import shim from '../../../shim';
 import { Request, RequestMethod } from '../Api';
 import defaultAction from '../utils/defaultAction';
-import { ErrorBadRequest, ErrorNotFound } from '../utils/errors';
+import { ErrorBadRequest, ErrorForbidden, ErrorNotFound } from '../utils/errors';
 import readonlyProperties from '../utils/readonlyProperties';
 import ApiResponse from '../ApiResponse';
 import NoteResource from '../../../models/NoteResource';
@@ -11,6 +11,7 @@ import defaultLoadOptions from '../utils/defaultLoadOptions';
 import Resource from '../../../models/Resource';
 import Note from '../../../models/Note';
 import { ResourceEntity } from '../../database/types';
+import isNoteLockEnabled from '../../noteLock/isNoteLockEnabled';
 
 const loadResourceContent = async (resource: ResourceEntity) => {
 	const filePath = Resource.fullPath(resource);
@@ -35,6 +36,18 @@ export default async function(request: Request, id: string = null, link: string 
 	// originalFilename: "test.jpg"
 	// path: "C:\Users\Laurent\AppData\Local\Temp\BW77wkpP23iIGUstd0kDuXXC.jpg"
 	// size: 164394
+
+	// The details of a locked attachment can be read and it can be deleted. Its file, its notes and any change to it answer as
+	// if it did not exist. The lock state follows the notes, so it cannot be set.
+	if (isNoteLockEnabled()) {
+		const isLocked = id ? !!(await Resource.load(id, { fields: ['is_locked'] }))?.is_locked : false;
+		if (isLocked && request.method === RequestMethod.GET && link === 'notes') return collectionToPaginatedResults(ModelType.Note, [], request);
+		if (isLocked && (link || request.method === RequestMethod.PUT)) throw new ErrorNotFound();
+		if (request.method === RequestMethod.POST || request.method === RequestMethod.PUT) {
+			const props = request.bodyJson(readonlyProperties(request.method));
+			if (props.is_locked) throw new ErrorForbidden('The lock state of an attachment cannot be changed through the API');
+		}
+	}
 
 	if (request.method === 'GET') {
 		if (link === 'file') {

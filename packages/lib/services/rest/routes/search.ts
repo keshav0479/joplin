@@ -7,6 +7,7 @@ import collectionToPaginatedResults from '../utils/collectionToPaginatedResults'
 import BaseItem from '../../../models/BaseItem';
 import { NoteEntity } from '../../database/types';
 import SearchEngineUtils, { NotesForQueryOptions } from '../../search/SearchEngineUtils';
+import isNoteLockEnabled from '../../noteLock/isNoteLockEnabled';
 
 export default async function(request: Request) {
 	if (request.method !== 'GET') throw new ErrorMethodNotAllowed();
@@ -21,7 +22,8 @@ export default async function(request: Request) {
 	if (modelType !== BaseItem.TYPE_NOTE) {
 		const ModelClass = BaseItem.getClassByItemType(modelType);
 		const options: { fields?: string[]; where: string; whereParams: string[]; caseInsensitive: boolean } = {
-			where: 'title LIKE ?',
+			// A locked attachment is left out, as if it did not exist.
+			where: modelType === BaseItem.TYPE_RESOURCE && isNoteLockEnabled() ? 'title LIKE ? AND is_locked = 0' : 'title LIKE ?',
 			whereParams: [query.replace(/\*/g, '%')],
 			caseInsensitive: true,
 		};

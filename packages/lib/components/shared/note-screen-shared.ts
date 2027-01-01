@@ -1,11 +1,8 @@
-import { FolderEntity, NoteEntity, ResourceEntity, ResourceLocalStateEntity } from '../../services/database/types';
+import { FolderEntity, NoteEntity } from '../../services/database/types';
 import { reg } from '../../registry';
 import Folder from '../../models/Folder';
 import BaseModel, { ModelType } from '../../BaseModel';
 import Note from '../../models/Note';
-import Resource from '../../models/Resource';
-import ResourceFetcher from '../../services/ResourceFetcher';
-import DecryptionWorker from '../../services/DecryptionWorker';
 import Setting from '../../models/Setting';
 import { Mutex } from 'async-mutex';
 import { itemIsReadOnlySync, ItemSlice } from '../../models/utils/readOnly';
@@ -36,13 +33,6 @@ export interface Props {
 	noteVisiblePanes: string[];
 }
 
-export interface AttachedResource {
-	item: ResourceEntity;
-	localState: ResourceLocalStateEntity;
-}
-
-export type AttachedResources = Record<string, AttachedResource>;
-
 export interface SaveNoteOptions {
 	autoTitle?: boolean;
 	editorNoteReloadTimeRequest?: number;
@@ -61,7 +51,6 @@ export interface BaseState {
 	folder: FolderEntity;
 	isLoading: boolean;
 	fromShare: boolean;
-	noteResources: AttachedResources;
 	readOnly: boolean;
 	noteLastLoadTime: number;
 	// Captured with a locked note's plaintext so pending saves can re-encrypt even after the
@@ -92,24 +81,17 @@ export interface BaseNoteScreenComponent<State extends BaseState = BaseState> {
 	lastLoadedNoteId_?: string;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Forwarded to EventEmitter.on/off which receive heterogeneous event payloads; callers like Note.tsx pass concrete signatures
-type ResourceHandler = (...args: any[])=> void | Promise<void>;
-
 interface Shared {
 	noteExists?: (noteId: string)=> Promise<boolean>;
 	handleNoteDeletedWhileEditing_?: (note: NoteEntity, noteLockKey?: DecryptedNoteLockKey|null)=> Promise<NoteEntity>;
 	saveNoteButton_press?: (comp: BaseNoteScreenComponent, state: BaseState, folderId: string, options: SaveNoteOptions)=> Promise<void>;
 	saveOneProperty?: (comp: BaseNoteScreenComponent, name: string, value: unknown)=> void;
 	noteComponent_change?: (comp: BaseNoteScreenComponent, propName: string, propValue: unknown, scheduleSaveOptions?: ScheduleSaveOptions)=> void;
-	clearResourceCache?: ()=> void;
-	attachedResources?: (noteBody: string)=> Promise<AttachedResources>;
 	isModified?: (comp: BaseNoteScreenComponent)=> boolean;
 	initState?: (comp: BaseNoteScreenComponent)=> Promise<void>;
 	toggleIsTodo_onPress?: (comp: BaseNoteScreenComponent)=> NoteEntity;
 	toggleCheckboxRange?: (ipcMessage: string, noteBody: string)=> { line: string; from: { line: number; ch: number }; to: { line: number; ch: number } } | string;
 	toggleCheckbox?: (ipcMessage: string, noteBody: string)=> string;
-	installResourceHandling?: (refreshResourceHandler: ResourceHandler)=> void;
-	uninstallResourceHandling?: (refreshResourceHandler: ResourceHandler)=> void;
 
 	reloadNote?: (comp: BaseNoteScreenComponent, useDefaultEditorState?: boolean)=> Promise<NoteEntity>;
 }
@@ -312,40 +294,6 @@ shared.noteComponent_change = function(comp: BaseNoteScreenComponent, propName: 
 	comp.scheduleSave(newState as BaseState, scheduleSaveOptions);
 };
 
-let resourceCache_: AttachedResources = {};
-
-shared.clearResourceCache = function() {
-	resourceCache_ = {};
-};
-
-shared.attachedResources = async function(noteBody: string) {
-	if (!noteBody) return {};
-	const resourceIds = await Note.linkedItemIdsByType(BaseModel.TYPE_RESOURCE, noteBody);
-
-	const output: AttachedResources = {};
-	for (let i = 0; i < resourceIds.length; i++) {
-		const id = resourceIds[i];
-
-		if (resourceCache_[id]) {
-			output[id] = resourceCache_[id];
-		} else {
-			const resource = await Resource.load(id);
-			const localState = await Resource.localState(resource);
-
-			const o: AttachedResource = {
-				item: resource,
-				localState: localState,
-			};
-
-			// eslint-disable-next-line require-atomic-updates
-			resourceCache_[id] = o;
-			output[id] = o;
-		}
-	}
-
-	return output;
-};
-
 shared.isModified = function(comp: BaseNoteScreenComponent) {
 	if (!comp.state.note || !comp.state.lastSavedNote) return false;
 	const diff = BaseModel.diffObjects(comp.state.lastSavedNote, comp.state.note);
@@ -433,7 +381,6 @@ shared.reloadNote = async (comp: BaseNoteScreenComponent, useDefaultEditorState 
 			folder: folder,
 			isLoading: false,
 			fromShare: !!comp.props.sharedData,
-			noteResources: await shared.attachedResources(note ? note.body : ''),
 			readOnly: noteLockBlocked || itemIsReadOnlySync(ModelType.Note, ItemChange.SOURCE_UNSPECIFIED, note as ItemSlice, Setting.value('sync.userId'), BaseItem.syncShareCache),
 			noteLastLoadTime: Date.now(),
 			noteLockKey,
@@ -448,7 +395,6 @@ shared.reloadNote = async (comp: BaseNoteScreenComponent, useDefaultEditorState 
 			folder: null,
 			isLoading: true,
 			fromShare,
-			noteResources: {},
 			readOnly: true,
 			noteLastLoadTime: Date.now(),
 			noteLockKey: null,
@@ -557,18 +503,6 @@ shared.toggleCheckbox = function(ipcMessage: string, noteBody: string) {
 	const [newBody, lineIndex, line] = result;
 	newBody[lineIndex] = line;
 	return newBody.join('\n');
-};
-
-shared.installResourceHandling = function(refreshResourceHandler: ResourceHandler) {
-	ResourceFetcher.instance().on('downloadComplete', refreshResourceHandler);
-	ResourceFetcher.instance().on('downloadStarted', refreshResourceHandler);
-	DecryptionWorker.instance().on('resourceDecrypted', refreshResourceHandler);
-};
-
-shared.uninstallResourceHandling = function(refreshResourceHandler: ResourceHandler) {
-	ResourceFetcher.instance().off('downloadComplete', refreshResourceHandler);
-	ResourceFetcher.instance().off('downloadStarted', refreshResourceHandler);
-	DecryptionWorker.instance().off('resourceDecrypted', refreshResourceHandler);
 };
 
 export default shared;

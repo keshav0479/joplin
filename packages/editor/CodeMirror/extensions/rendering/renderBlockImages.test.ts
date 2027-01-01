@@ -56,6 +56,20 @@ describe('renderBlockImages', () => {
 		expect(images).toHaveLength(0);
 	});
 
+	test('should clear an image that is no longer available when it is reloaded', async () => {
+		const resolveImageSrc = jest.fn(async (src: string, counter: number) => counter ? null : src);
+		const editor = await createTestEditor(
+			'![test](:/a123456789abcdef0123456789abcdef)', EditorSelection.cursor(0), ['Image'], [renderBlockImages({ resolveImageSrc, openLink: () => {} })],
+		);
+		await allowImageUrlsToBeFetched();
+		expect(getImageUrls(editor)).toEqual([':/a123456789abcdef0123456789abcdef']);
+
+		editor.dispatch({ effects: [resetImageResourceEffect.of({ id: 'a123456789abcdef0123456789abcdef' })] });
+		await allowImageUrlsToBeFetched();
+
+		expect(getImageUrls(editor)).toEqual([null]);
+	});
+
 	test('should allow reloading specific images', async () => {
 		const editor = await createEditor('![test](:/a123456789abcdef0123456789abcdef)\n![test 2](:/b123456789abcdef0123456789abcde2)');
 

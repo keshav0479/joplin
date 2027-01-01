@@ -18,6 +18,7 @@ export interface RenderSettings {
 	theme: string;
 	highlightedKeywords: string[];
 	resources: ResourceInfos;
+	resourcesPending?: boolean;
 	codeTheme: string;
 	noteHash: string;
 	initialScrollPercent: number;
@@ -120,6 +121,7 @@ export default class Renderer {
 		const options: RenderOptions = {
 			highlightedKeywords: settings.highlightedKeywords,
 			resources: settings.resources,
+			resourcesPending: settings.resourcesPending,
 			codeTheme: settings.codeTheme,
 			postMessageSyntax: 'window.joplinPostMessage_',
 			enableLongPress: true,
